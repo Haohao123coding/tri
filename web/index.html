@@ -3,14 +3,121 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>三国牌局</title>
+    <title>山河局 · 身份牌局</title>
+    <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/style.css" />
     <script type="module" src="/main.ts"></script>
   </head>
   <body>
-    <main>
-      <h1>三国牌局</h1>
-      <p id="status" role="status">正在连接服务器…</p>
+    <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="scroll" viewBox="0 0 24 24">
+        <path d="M6 3h13a2 2 0 0 1 2 2v3h-4M4 17V5a2 2 0 0 1 4 0v2H4m15-4a2 2 0 0 0-2 2v14a2 2 0 0 0 4 0v-2h-4M2 17h12v2a2 2 0 0 0 2 2h3M2 17v2a2 2 0 0 0 2 2h12M8 10h5m-5 3h5"/>
+      </symbol>
+      <symbol id="book" viewBox="0 0 24 24">
+        <path d="M12 6Q7 2 2 5v15q5-3 10 1 5-4 10-1V5q-5-3-10 1v15"/>
+      </symbol>
+      <symbol id="reset" viewBox="0 0 24 24">
+        <path d="M2 11A10 10 0 0 1 21 8m1 5A10 10 0 0 1 3 16M2 6v5l5-1m15 8v-5l-5 1"/>
+      </symbol>
+      <symbol id="cards" viewBox="0 0 24 24">
+        <rect x="9" y="3" width="12" height="16" rx="2" transform="rotate(14 15 11)"/>
+        <path d="M9 6 5 5a2 2 0 0 0-2 2L2 19a2 2 0 0 0 2 2l10 1 2-2"/>
+      </symbol>
+      <symbol id="stack" viewBox="0 0 24 24">
+        <path d="m1 8 14-6 8 4-14 6zm0 3 8 4 14-6M1 14l8 4 14-6M1 17l8 4 14-6"/>
+      </symbol>
+      <symbol id="pile" viewBox="0 0 24 24">
+        <rect x="3" y="6" width="13" height="16" rx="2"/>
+        <path d="M7 5V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2h-2"/>
+      </symbol>
+      <symbol id="heart" viewBox="0 0 24 24">
+        <path stroke="none" fill="currentColor" d="M12 22 2.6 12.3C-3 6.6 5.5-2.4 12 5 18.5-2.4 27 6.6 21.4 12.3Z"/>
+      </symbol>
+      <symbol id="cloud" viewBox="0 0 80 26">
+        <path d="M1 16C22 24 33 4 52 16C75 30 84 4 67 3C55 2 55 14 65 14C72 14 69 7 65 9M17 20Q34 11 51 21C68 30 85 19 75 7"/>
+      </symbol>
+    </svg>
+    <main id="table" data-screen="home">
+      <header>
+        <div class="brand"><h1 aria-label="山河局"></h1><span id="size"></span></div>
+        <div id="round"></div>
+        <nav>
+          <button data-dialog="history"><svg><use href="#scroll"/></svg>战报</button>
+          <button data-dialog="rules"><svg><use href="#book"/></svg>规则</button>
+          <button data-dialog="new"><svg><use href="#reset"/></svg>新对局</button>
+        </nav>
+      </header>
+      <section id="home" aria-label="选择对局模式">
+        <div class="sample" aria-hidden="true">
+          <span class="card" data-card="闪"></span>
+          <span class="card" data-card="杀"></span>
+          <span class="card" data-card="桃"></span>
+        </div>
+        <div class="play-modes">
+          <button class="action" data-mode="local">同机轮流</button>
+          <button class="action" data-mode="online">多人联机</button>
+        </div>
+      </section>
+      <section id="lobby" aria-live="polite">
+        <h2>等待玩家</h2>
+        <p id="joined"></p>
+        <div id="seats"></div>
+        <div class="invite">
+          <input id="link" readonly aria-label="房间链接" />
+          <button class="action" id="copy">复制链接</button>
+        </div>
+        <p id="share-tip">把链接发给其他玩家，人齐后自动开局。</p>
+      </section>
+      <section id="rivals" aria-label="其他玩家"></section>
+      <section id="decision" aria-live="polite">
+        <div class="title">
+          <svg><use href="#cloud"/></svg>
+          <h2 id="phase">正在开局</h2>
+          <svg><use href="#cloud"/></svg>
+        </div>
+        <p id="hint"></p>
+        <div id="controls"></div>
+      </section>
+      <section id="self" aria-label="我的身份和体力"></section>
+      <section id="hand" aria-label="我的手牌"></section>
+      <div id="piles">
+        <span><svg><use href="#stack"/></svg>牌堆 <b id="deck"></b></span>
+        <span><svg><use href="#pile"/></svg>弃牌 <b id="discard"></b></span>
+      </div>
     </main>
+    <dialog id="new" aria-labelledby="new-title">
+      <form method="dialog"><button aria-label="关闭">×</button></form>
+      <h2 id="new-title">新对局</h2>
+      <div class="play-modes">
+        <button data-mode="local">同机轮流</button>
+        <button data-mode="online">多人联机</button>
+      </div>
+      <p id="mode-info"></p>
+      <div class="modes">
+        <button data-size="5"><strong>五人局</strong>主公 1 · 忠臣 1 · 反贼 2 · 内奸 1</button>
+        <button data-size="8"><strong>八人局</strong>主公 1 · 忠臣 2 · 反贼 4 · 内奸 1</button>
+      </div>
+    </dialog>
+    <dialog id="history" aria-labelledby="log-title">
+      <form method="dialog"><button aria-label="关闭">×</button></form>
+      <h2 id="log-title">战报</h2>
+      <ol id="log"></ol>
+    </dialog>
+    <dialog id="rules" aria-labelledby="rules-title">
+      <form method="dialog"><button aria-label="关闭">×</button></form>
+      <h2 id="rules-title">对局规则</h2>
+      <p id="goal"></p>
+      <h3>身份与胜负</h3>
+      <p>主公与忠臣消灭所有反贼和内奸即获胜。主公阵亡时，若只剩内奸存活，内奸独胜，否则反贼获胜。阵亡的队友也共享胜利。</p>
+      <h3>回合</h3>
+      <p>主公 5 点体力，其余玩家 4 点。每人起手 4 张牌，主公先手，按逆时针行动。每回合先摸 2 张，出牌结束后弃至手牌数等于当前体力。牌堆用尽时重洗弃牌。</p>
+      <h3>基本牌</h3>
+      <p><b>杀 · 54 张</b>　每回合限用一次。选中后，点击相邻的存活玩家，对其造成 1 点伤害。</p>
+      <p><b>闪 · 18 张</b>　受到攻击时打出，抵消本次伤害。</p>
+      <p><b>桃 · 8 张</b>　出牌时为自己回复 1 点体力，或在有人濒死时救援。</p>
+      <h3>救援与阵亡</h3>
+      <p>体力降至 0 或以下时，从当前回合玩家起逆时针依次询问有桃的玩家，救至 1 点体力即止。未获救者阵亡，公开身份并弃掉所有牌。</p>
+      <p>若对局继续，击杀反贼者摸 3 张牌，主公击杀忠臣则弃掉所有手牌。</p>
+    </dialog>
   </body>
 </html>

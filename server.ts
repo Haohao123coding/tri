@@ -1,14 +1,18 @@
 import { readFile } from 'node:fs'
-import { createServer, type ServerResponse } from 'node:http'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { extname } from 'node:path'
+import { networkInterfaces } from 'node:os'
 import type { ViteDevServer } from 'vite'
+import { actorSeat, createGame, submit, view, type Game } from './game.ts'
 
-const port = Number(process.env.PORT ?? 3000)
+const lan = process.argv.includes('--lan') && !process.argv.includes('--dev')
+const port = Number(process.env.PORT ?? 56790)
 const server = createServer()
 const contentTypes = new Map([
   ['.html', 'text/html'],
   ['.js', 'text/javascript'],
   ['.css', 'text/css'],
+  ['.png', 'image/png'],
 ])
 
 let vite: ViteDevServer | undefined
@@ -20,18 +24,94 @@ if (process.argv.includes('--dev')) {
   })
 }
 
-server.on('request', (request, response) => {
-  const path = request.url?.split('?')[0] ?? '/'
+interface Room {
+  mode: 'local' | 'online'
+  size: 5 | 8
+  keys: string[]
+  game: Game | null
+  lastUse: number
+}
 
-  if (request.method === 'GET' && path === '/api/health') {
-    response.writeHead(200, { 'Content-Type': 'application/json' })
-    response.end(JSON.stringify({ ok: true }))
-    return
+const rooms = new Map<string, Room>()
+setInterval(() => {
+  const cutoff = Date.now() - 6 * 60 * 60 * 1000
+  for (const [id, room] of rooms) {
+    if (room.lastUse < cutoff) rooms.delete(id)
+  }
+}, 60 * 60 * 1000).unref()
+
+async function api(request: IncomingMessage, response: ServerResponse, path: string) {
+  function send(status: number, data: unknown) {
+    response.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+    response.end(JSON.stringify(data))
   }
 
+  const method = request.method
+  if (method === 'GET' && path === '/api/health') return send(200, { ok: true })
+  const key = request.headers.authorization?.match(/^Bearer ([a-f0-9]{32})$/)?.[1]
+  if (!key) return send(401, { error: '缺少席位凭证' })
+  let body: { size?: unknown, mode?: unknown, version?: unknown, action?: unknown } = {}
+  if (method === 'POST') {
+    let text = ''
+    request.setEncoding('utf8')
+    for await (const chunk of request) {
+      text += chunk
+      if (text.length > 4096) return send(413, { error: '请求过长' })
+    }
+    try {
+      body = JSON.parse(text) ?? {}
+    } catch {
+      return send(400, { error: '请求需要 JSON 格式' })
+    }
+  }
+
+  if (method === 'POST' && path === '/api/games') {
+    const { mode, size } = body
+    if (size !== 5 && size !== 8) return send(400, { error: '请选择五人或八人局' })
+    if (mode !== 'local' && mode !== 'online') return send(400, { error: '请选择对局模式' })
+    const id = crypto.randomUUID()
+    const game = mode === 'local' ? createGame(size) : null
+    rooms.set(id, { mode, size, keys: [key], game, lastUse: Date.now() })
+    return send(201, { id })
+  }
+  const match = path.match(/^\/api\/games\/([^/]+)\/(view|actions|join)$/)
+  if (!match) return send(404, { error: '接口不存在' })
+  const [, id, route] = match
+  const room = rooms.get(id)
+  if (!room) return send(404, { error: '对局已失效' })
+  if (method !== (route === 'view' ? 'GET' : 'POST')) return send(405, { error: '请求方法不正确' })
+
+  const { keys, size, mode } = room
+  let seat = keys.indexOf(key)
+  if (route === 'join' && seat < 0) {
+    if (mode === 'local') return send(403, { error: '同机对局仅可在原设备操作' })
+    if (room.game) return send(409, { error: '房间已满' })
+    seat = keys.push(key) - 1
+    if (keys.length === size) room.game = createGame(size)
+  }
+  if (seat < 0) return send(403, { error: '请先加入房间' })
+  room.lastUse = Date.now()
+  const { game } = room
+  if (!game) {
+    if (route === 'actions') return send(409, { error: '正在等待其他玩家' })
+    return send(200, { id, mode, size, joined: keys.length, viewer: seat })
+  }
+
+  const viewer = () => mode === 'local' ? actorSeat(game) ?? game.turn : seat
+  if (route === 'actions') {
+    if (body.version !== game.version) return send(409, { error: '牌局已更新' })
+    if (!submit(game, viewer(), body.action)) return send(400, { error: '当前无法执行此操作' })
+  }
+  send(200, { id, mode, ...view(game, viewer()) })
+}
+
+server.on('request', (request, response) => {
+  const path = request.url?.split('?')[0] ?? '/'
   if (path === '/api' || path.startsWith('/api/')) {
-    response.writeHead(404, { 'Content-Type': 'application/json' })
-    response.end(JSON.stringify({ error: '接口不存在' }))
+    api(request, response, path).catch(error => {
+      console.error(error)
+      response.writeHead(500).end()
+    })
     return
   }
 
@@ -57,11 +137,18 @@ function servePage(path: string, response: ServerResponse) {
       return
     }
 
-    response.writeHead(200, { 'Content-Type': `${type}; charset=utf-8` })
+    response.writeHead(200, { 'Content-Type': type })
     response.end(data)
   })
 }
 
-server.listen(port, '127.0.0.1', () => {
-  console.log(`http://127.0.0.1:${port}`)
+server.listen(port, lan ? '0.0.0.0' : '127.0.0.1', () => {
+  if (lan) {
+    for (const address of Object.values(networkInterfaces()).flat()) {
+      if (address?.family === 'IPv4' && !address.internal) {
+        console.log(`局域网 http://${address.address}:${port}`)
+      }
+    }
+  }
+  console.log(`本机 http://127.0.0.1:${port}`)
 })
