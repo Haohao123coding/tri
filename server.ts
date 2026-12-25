@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { extname } from 'node:path'
 import { networkInterfaces } from 'node:os'
 import type { ViteDevServer } from 'vite'
-import { actorSeat, createGame, submit, view, type Game } from './game.ts'
+import { actorSeat, createGame, leaveGame, submit, view, type Game } from './game.ts'
 
 const lan = process.argv.includes('--lan') && !process.argv.includes('--dev')
 const port = Number(process.env.PORT ?? 56790)
@@ -27,12 +27,32 @@ if (process.argv.includes('--dev')) {
 interface Room {
   mode: 'local' | 'online'
   size: 5 | 8
-  keys: string[]
+  members: { key: string, lastSeen: number }[]
   game: Game | null
   lastUse: number
 }
 
 const rooms = new Map<string, Room>()
+const disconnectTimeout = 60_000
+
+function expireSeats(room: Room, now: number) {
+  if (room.mode !== 'online' || room.game?.winner) return
+  const cutoff = now - disconnectTimeout
+  if (!room.game) {
+    room.members = room.members.filter(member => member.lastSeen > cutoff)
+    return
+  }
+  const expired = room.game.players
+    .filter(player => player.alive && room.members[player.seat].lastSeen <= cutoff)
+    .map(player => player.seat)
+  if (expired.length) leaveGame(room.game, expired, '掉线超时退出')
+}
+
+setInterval(() => {
+  const now = Date.now()
+  for (const room of rooms.values()) expireSeats(room, now)
+}, 1000).unref()
+
 setInterval(() => {
   const cutoff = Date.now() - 6 * 60 * 60 * 1000
   for (const [id, room] of rooms) {
@@ -71,34 +91,45 @@ async function api(request: IncomingMessage, response: ServerResponse, path: str
     if (mode !== 'local' && mode !== 'online') return send(400, { error: '请选择对局模式' })
     const id = crypto.randomUUID()
     const game = mode === 'local' ? createGame(size) : null
-    rooms.set(id, { mode, size, keys: [key], game, lastUse: Date.now() })
+    const now = Date.now()
+    rooms.set(id, { mode, size, members: [{ key, lastSeen: now }], game, lastUse: now })
     return send(201, { id })
   }
-  const match = path.match(/^\/api\/games\/([^/]+)\/(view|actions|join)$/)
+  const match = path.match(/^\/api\/games\/([^/]+)\/(view|actions|join|leave)$/)
   if (!match) return send(404, { error: '接口不存在' })
   const [, id, route] = match
   const room = rooms.get(id)
   if (!room) return send(404, { error: '对局已失效' })
   if (method !== (route === 'view' ? 'GET' : 'POST')) return send(405, { error: '请求方法不正确' })
 
-  const { keys, size, mode } = room
-  let seat = keys.indexOf(key)
+  const now = Date.now()
+  expireSeats(room, now)
+  const { members, size, mode } = room
+  let seat = members.findIndex(member => member.key === key)
   if (route === 'join' && seat < 0) {
     if (mode === 'local') return send(403, { error: '同机对局仅可在原设备操作' })
     if (room.game) return send(409, { error: '房间已满' })
-    seat = keys.push(key) - 1
-    if (keys.length === size) room.game = createGame(size)
+    seat = members.push({ key, lastSeen: now }) - 1
+    if (members.length === size) room.game = createGame(size)
   }
   if (seat < 0) return send(403, { error: '请先加入房间' })
-  room.lastUse = Date.now()
+  room.lastUse = now
+  members[seat].lastSeen = now
   const { game } = room
   if (!game) {
     if (route === 'actions') return send(409, { error: '正在等待其他玩家' })
-    return send(200, { id, mode, size, joined: keys.length, viewer: seat })
+    if (route === 'leave') {
+      members.splice(seat, 1)
+      return send(200, { left: true })
+    }
+    return send(200, { id, mode, size, joined: members.length, viewer: seat })
   }
 
   const viewer = () => mode === 'local' ? actorSeat(game) ?? game.turn : seat
-  if (route === 'actions') {
+  if (route === 'leave') {
+    if (mode === 'local') return send(400, { error: '仅联机玩家可退出席位' })
+    leaveGame(game, [seat], '主动退出')
+  } else if (route === 'actions') {
     if (body.version !== game.version) return send(409, { error: '牌局已更新' })
     if (!submit(game, viewer(), body.action)) return send(400, { error: '当前无法执行此操作' })
   }

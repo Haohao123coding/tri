@@ -63,6 +63,7 @@ svg {
 .play-modes, .invite { display: flex; align-items: center; gap: 1em; }
 #home .action { font-size: clamp(18px, 3.5cqw, 32px); padding: .55em 1.2em; }
 #new .play-modes { gap: 0; margin: 1em 0; }
+#leave { color: var(--red); margin-top: 1em; width: 100%; padding: .4em; }
 #new .play-modes button { flex: 1; padding: .5em; border: 1px solid var(--jade); }
 #new [aria-pressed="true"] { background: var(--jade); color: var(--paper); }
 #lobby { text-shadow: 0 0 6px var(--paper), 0 0 10px var(--paper); }

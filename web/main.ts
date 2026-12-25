@@ -44,6 +44,7 @@ function portrait(seat: number) {
 }
 
 function health(player: Player) {
+  if (player.left) return '<span class="dead">已退出</span>'
   if (!player.alive) return '<span class="dead">阵亡</span>'
   if (player.hp <= 0) return '<span class="dead">濒死</span>'
   const hearts = Array.from({ length: player.maxHp }, (_, i) =>
@@ -61,9 +62,10 @@ function showPlayers() {
   byId('rivals').innerHTML = rivals.map(player => {
     const { seat, name, alive, handCount, role } = player
     const target = picking && attackFor(seat)
-    const active = game.actor === seat || (game.turn === seat && !game.winner)
+    const active = alive && (game.actor === seat || (game.turn === seat && !game.winner))
     const state = [active && 'active', target && 'target', !alive && 'out'].filter(Boolean).join(' ')
-    const description = `${name}，${role ?? '身份未知'}，${alive ? `体力 ${player.hp}，手牌 ${handCount} 张` : '阵亡'}`
+    const status = player.left ? '已退出' : '阵亡'
+    const description = `${name}，${role ?? '身份未知'}，${alive ? `体力 ${player.hp}，手牌 ${handCount} 张` : status}`
     return `<button class="player ${state}" data-seat="${seat}" ${target ? '' : 'disabled'}
         aria-label="${target ? '攻击' : ''}${description}">
         ${portrait(seat)}
@@ -118,6 +120,11 @@ function button(label: string, click: () => void, secondary = false) {
 
 function showDecision() {
   const me = game.players[game.viewer]
+  if (me.left) {
+    decision('已退出本局', '此席位已停止参与对局')
+    button('返回首页', () => location.assign('/'))
+    return
+  }
   const current = game.players[game.turn]
   const target = game.target === null ? null : game.players[game.target]
   if (game.winner) {
@@ -250,6 +257,8 @@ function conceal() {
 }
 
 function showState(state: Lobby | Table) {
+  byId('leave').hidden = state.mode !== 'online' ||
+    (!('joined' in state) && (!!state.winner || !state.players[state.viewer].alive))
   if ('joined' in state) {
     showLobby(state)
     return
@@ -274,7 +283,10 @@ function randomKey() {
 
 async function request(path: string, key: string, body?: object) {
   const headers = { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }
-  return fetch(path, { headers, method: body ? 'POST' : 'GET', body: JSON.stringify(body) })
+  return fetch(path, {
+    headers, method: body ? 'POST' : 'GET', body: JSON.stringify(body),
+    signal: AbortSignal.timeout(8000),
+  })
 }
 
 function showError(message: string, retry: () => void) {
@@ -301,14 +313,14 @@ async function start(nextMode: Mode, size: number) {
   }
 }
 
-async function sync(route: 'view' | 'join' | 'actions', action?: Action): Promise<void> {
+async function sync(route: 'view' | 'join' | 'actions' | 'leave', action?: Action): Promise<void> {
   if (!roomId || busy) return
   busy = true
   window.clearTimeout(timer)
   const key = sessionStorage.getItem(roomId) ?? randomKey()
   sessionStorage.setItem(roomId, key)
   try {
-    const body = action ? { version: game.version, action } : route === 'join' ? {} : undefined
+    const body = action ? { version: game.version, action } : route === 'view' ? undefined : {}
     const response = await request(`/api/games/${encodeURIComponent(roomId)}/${route}`, key, body)
     if (response.status === 409 && route === 'actions') {
       busy = false
@@ -321,15 +333,22 @@ async function sync(route: 'view' | 'join' | 'actions', action?: Action): Promis
       button('返回首页', () => location.assign('/'))
       return
     }
+    if (route === 'leave') {
+      location.replace('/')
+      return
+    }
     const state: Lobby | Table = await response.json()
     if ('joined' in state || state.version !== game?.version || table.dataset.screen !== 'playing') {
       showState(state)
     }
-    if ('joined' in state || (state.mode === 'online' && !state.winner && state.actor !== state.viewer)) {
-      timer = window.setTimeout(() => sync('view'), 900)
+    if ('joined' in state || (state.mode === 'online' && !state.winner && !state.players[state.viewer].left)) {
+      const delay = 'joined' in state || state.actor !== state.viewer ? 900 : 5000
+      timer = window.setTimeout(() => sync('view'), delay)
     }
   } catch {
-    showError('请检查连接后重试', () => sync(route === 'join' ? 'join' : 'view'))
+    const reconnect = () => sync(route === 'join' ? 'join' : 'view')
+    showError('连接中断，正在尝试重连', reconnect)
+    timer = window.setTimeout(reconnect, 2000)
   } finally {
     busy = false
   }
@@ -372,6 +391,11 @@ for (const option of document.querySelectorAll<HTMLButtonElement>('[data-mode]')
 }
 for (const option of document.querySelectorAll<HTMLButtonElement>('button[data-size]')) {
   option.onclick = () => start(mode, Number(option.dataset.size))
+}
+byId('leave').onclick = () => {
+  if (busy || !confirm('确定退出房间？已开始的对局将无法重新入座。')) return
+  dialog('new').close()
+  sync('leave')
 }
 byId('copy').onclick = async () => {
   const link = byId('link') as HTMLInputElement

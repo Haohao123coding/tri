@@ -17,6 +17,7 @@ interface Player {
   hp: number
   maxHp: number
   alive: boolean
+  left: boolean
   hand: Card[]
 }
 
@@ -51,7 +52,7 @@ export function createGame(size: 5 | 8): Game {
   const names = ['丹枫', '玄羽', '赤焰', '霜白', '青岚', '长林', '夜影', '凌霄']
   const players = shuffle(roles).map((role, seat): Player => {
     const maxHp = role === '主公' ? 5 : 4
-    return { seat, name: names[seat], role, maxHp, hp: maxHp, alive: true, hand: [] }
+    return { seat, name: names[seat], role, maxHp, hp: maxHp, alive: true, left: false, hand: [] }
   })
   const deck: Card[] = [
     ...Array<Card>(54).fill('杀'),
@@ -105,7 +106,7 @@ function beginTurn(game: Game) {
 }
 
 function nextTurn(game: Game) {
-  game.turn = turnOrder(game)[1].seat
+  game.turn = turnOrder(game).find(player => player.seat !== game.turn)!.seat
   beginTurn(game)
 }
 
@@ -168,17 +169,24 @@ function checkWinner(players: Player[]): Winner | null {
   return null
 }
 
+function settleWinner(game: Game) {
+  game.winner = checkWinner(game.players)
+  if (game.winner) {
+    game.phase = 'over'
+    game.target = null
+    game.rescuers = []
+    record(game, `${game.winner}获胜`)
+  }
+  return game.winner
+}
+
 function eliminate(game: Game, victim: Player) {
   victim.alive = false
   game.discard.push(...victim.hand.splice(0))
   record(game, `${victim.name}阵亡，身份为${victim.role}`)
-  game.winner = checkWinner(game.players)
-  if (game.winner) {
-    game.phase = 'over'
-    record(game, `${game.winner}获胜`)
-    return
-  }
+  if (settleWinner(game)) return
   const killer = game.players[game.turn]
+  if (!killer.alive) return
   if (victim.role === '反贼') {
     draw(game, killer, 3)
     record(game, `${killer.name}击杀反贼，摸了 3 张牌`)
@@ -266,12 +274,41 @@ function perform(game: Game, player: Player, action: Action) {
   }
 }
 
+// 攻击者退出时，先让其他玩家完成正在进行的响应或救援。
+function skipDepartedTurn(game: Game) {
+  if (!game.players[game.turn].alive && (game.phase === 'play' || game.phase === 'discard')) {
+    nextTurn(game)
+  }
+}
+
+export function leaveGame(game: Game, seats: number[], reason: '主动退出' | '掉线超时退出') {
+  if (game.winner) return
+  const leaving = game.players.filter(player => player.alive && seats.includes(player.seat))
+  if (!leaving.length) return
+  for (const player of leaving) {
+    player.left = true
+    player.alive = false
+    game.discard.push(...player.hand.splice(0))
+    record(game, `${player.name}${reason}，身份为${player.role}`)
+  }
+  game.version++
+  if (settleWinner(game)) return
+  if (game.target !== null && !game.players[game.target].alive) {
+    finishAttack(game)
+  } else if (game.phase === 'rescue') {
+    game.rescuers = game.rescuers.filter(seat => game.players[seat].alive)
+    checkRescue(game, game.players[game.target!])
+  }
+  skipDepartedTurn(game)
+}
+
 export function submit(game: Game, seat: number, input: unknown) {
   if (actorSeat(game) !== seat) return false
   const player = game.players[seat]
   const action = choices(game, player).find(choice => isDeepStrictEqual(choice, input))
   if (!action) return false
   perform(game, player, action)
+  skipDepartedTurn(game)
   game.version++
   return true
 }
@@ -283,8 +320,8 @@ export function view(game: Game, viewer: number) {
     viewer, version: game.version, round: game.round, turn: game.turn, actor,
     phase: game.phase, target: game.target, winner: game.winner, attacked: game.attacked,
     deckCount: game.deck.length, discardCount: game.discard.length,
-    players: game.players.map(({ seat, name, role, alive, hp, maxHp, hand }) => ({
-      seat, name, alive, hp, maxHp, handCount: hand.length,
+    players: game.players.map(({ seat, name, role, alive, left, hp, maxHp, hand }) => ({
+      seat, name, alive, left, hp, maxHp, handCount: hand.length,
       role: seat === viewer || role === '主公' || !alive || game.winner ? role : null,
     })),
     hand: [...game.players[viewer].hand], actions, log: game.log,

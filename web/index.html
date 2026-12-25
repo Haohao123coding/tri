@@ -97,6 +97,7 @@
         <button data-size="5"><strong>五人局</strong>主公 1 · 忠臣 1 · 反贼 2 · 内奸 1</button>
         <button data-size="8"><strong>八人局</strong>主公 1 · 忠臣 2 · 反贼 4 · 内奸 1</button>
       </div>
+      <button id="leave" hidden>退出当前房间</button>
     </dialog>
     <dialog id="history" aria-labelledby="log-title">
       <form method="dialog"><button aria-label="关闭">×</button></form>
@@ -118,6 +119,8 @@
       <h3>救援与阵亡</h3>
       <p>体力降至 0 或以下时，从当前回合玩家起逆时针依次询问有桃的玩家，救至 1 点体力即止。未获救者阵亡，公开身份并弃掉所有牌。</p>
       <p>若对局继续，击杀反贼者摸 3 张牌，主公击杀忠臣则弃掉所有手牌。</p>
+      <h3>联机退出</h3>
+      <p>可在「新对局」中退出房间。连续 60 秒未连接服务器视为退出。开局前释放座位，开局后公开身份并弃掉手牌，退出者按离场处理，参与胜负判定，退出本身不触发击杀奖惩。</p>
     </dialog>
   </body>
 </html>
