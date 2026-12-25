@@ -1,16 +1,19 @@
 import { isDeepStrictEqual } from 'node:util'
+import { isArmor, isWeapon, weaponRange, type Armor, type Equipment, type Mount, type Weapon } from './equipment.ts'
 
 export type Role = '主公' | '忠臣' | '反贼' | '内奸'
 const tricks = ['整军', '合粮', '围营', '决斗', '南蛮入侵', '万箭齐发', '无懈可击'] as const
 type Trick = typeof tricks[number]
 type PlayableTrick = Exclude<Trick, '无懈可击'>
-type Mount = '赤兔' | '的卢'
-export type Card = '杀' | '闪' | '桃' | '酒' | Trick | Mount
+export type Card = '杀' | '闪' | '桃' | '酒' | Trick | Equipment
 type Winner = '主公与忠臣' | '反贼' | '内奸'
-type Phase = 'play' | 'dodge' | 'rescue' | 'discard' | 'counter' | 'trick' | 'over'
+type Phase = 'setup' | 'play' | 'dodge' | 'armor' | 'bow' | 'rescue' | 'discard' | 'counter' | 'trick' | 'over'
 
 export type Action =
-  | { type: 'equip', card: Mount }
+  | { type: 'equip', card: Equipment }
+  | { type: 'dismount', card: Mount }
+  | { type: 'mirror' }
+  | { type: 'spear', cards: Card[], target?: number, wine?: true }
   | { type: 'attack', target: number, wine?: true }
   | { type: 'rescue', wine?: true }
   | { type: 'trick', card: PlayableTrick, target?: number }
@@ -35,6 +38,8 @@ interface Player {
   alive: boolean
   left: boolean
   hand: Card[]
+  weapon: Weapon | null
+  armor: Armor | null
   mounts: { offense?: '赤兔', defense?: '的卢' }
 }
 
@@ -47,6 +52,7 @@ export interface Game {
   phase: Phase
   attacked: boolean
   attackDamage: 1 | 2
+  attackWeapon: Weapon | null
   target: number | null
   trick: PendingTrick | null
   rescuers: number[]
@@ -71,7 +77,10 @@ export function createGame(size: 5 | 8): Game {
   const names = ['丹枫', '玄羽', '赤焰', '霜白', '青岚', '长林', '夜影', '凌霄']
   const players = shuffle(roles).map((role, seat): Player => {
     const maxHp = role === '主公' ? 5 : 4
-    return { seat, name: names[seat], role, maxHp, hp: maxHp, alive: true, left: false, hand: [], mounts: {} }
+    return {
+      seat, name: names[seat], role, maxHp, hp: maxHp, alive: true, left: false,
+      hand: [], weapon: null, armor: null, mounts: {},
+    }
   })
   const deck: Card[] = [
     ...Array<Card>(54).fill('杀'),
@@ -79,16 +88,18 @@ export function createGame(size: 5 | 8): Game {
     ...Array<Card>(8).fill('桃'),
     ...Array<Card>(8).fill('酒'),
     '赤兔', '赤兔', '的卢', '的卢',
+    ...Object.keys(weaponRange) as Weapon[],
+    '护心镜', '护心镜', '白银狮子',
     ...tricks.flatMap(card => [card, card, card]),
   ]
   const game: Game = {
     players, deck: shuffle(deck), discard: [], round: 0,
     turn: players.findIndex(player => player.role === '主公'),
-    phase: 'play', attacked: false, attackDamage: 1, target: null, trick: null, rescuers: [],
+    phase: 'setup', attacked: false, attackDamage: 1, attackWeapon: null, target: null, trick: null, rescuers: [],
     winner: null, version: 0, log: [],
   }
   for (const player of players) draw(game, player, 4)
-  beginTurn(game)
+  record(game, '每人获得 4 张起手牌，从主公开始依次装备')
   return game
 }
 
@@ -119,9 +130,43 @@ function discard(game: Game, player: Player, card: Card) {
   game.discard.push(card)
 }
 
+function removeArmor(game: Game, player: Player) {
+  const armor = player.armor
+  if (!armor) return
+  player.armor = null
+  game.discard.push(armor)
+  if (armor === '白银狮子' && player.alive && player.hp < player.maxHp) {
+    player.hp++
+    record(game, `${player.name}失去「白银狮子」，回复了 1 点体力`)
+  }
+}
+
+function equip(game: Game, player: Player, card: Equipment) {
+  player.hand.splice(player.hand.indexOf(card), 1)
+  let old: Equipment | null | undefined
+  if (isWeapon(card)) {
+    old = player.weapon
+    if (old) game.discard.push(old)
+    player.weapon = card
+  } else if (isArmor(card)) {
+    old = player.armor
+    removeArmor(game, player)
+    player.armor = card
+  } else {
+    old = card === '赤兔' ? player.mounts.offense : player.mounts.defense
+    if (old) game.discard.push(old)
+    if (card === '赤兔') player.mounts.offense = card
+    else player.mounts.defense = card
+  }
+  record(game, `${player.name}装备了「${card}」${old ? `，替换「${old}」` : ''}`)
+}
+
 function discardAll(game: Game, player: Player) {
   game.discard.push(...player.hand.splice(0), ...Object.values(player.mounts))
   player.mounts = {}
+  if (player.weapon) game.discard.push(player.weapon)
+  player.weapon = null
+  removeArmor(game, player)
 }
 
 // 从当前回合玩家开始，座位编号沿逆时针增加。
@@ -150,24 +195,26 @@ function beginTurn(game: Game) {
 
 function nextTurn(game: Game) {
   game.turn = turnOrder(game).find(player => player.seat !== game.turn)!.seat
+  // 初始化只轮换装备机会，回到主公时才进入第一轮并摸牌。
+  if (game.phase === 'setup' && game.players[game.turn].role !== '主公') return
   beginTurn(game)
 }
 
 export function actorSeat(game: Game) {
   if (game.phase === 'over') return null
   if (game.phase === 'counter') return game.trick!.depth % 2 ? game.turn : game.target
-  if (game.phase === 'dodge' || game.phase === 'trick') return game.target
+  if (game.phase === 'dodge' || game.phase === 'trick' || game.phase === 'armor') return game.target
   if (game.phase === 'rescue') return game.rescuers[0]
   return game.turn
 }
 
 // 同名牌等价，按牌名分组，避免生成同一组合的不同排列。
-function discardChoices(hand: Card[], count: number): Action[] {
+function discardChoices(hand: Card[], count: number): Extract<Action, { type: 'discard' }>[] {
   if (count > hand.length) return []
   const groups = new Map<Card, number>()
   for (const card of hand) groups.set(card, (groups.get(card) ?? 0) + 1)
   const entries = [...groups]
-  const actions: Action[] = []
+  const actions: Extract<Action, { type: 'discard' }>[] = []
 
   function collect(index: number, picked: Card[], remaining: number) {
     const need = count - picked.length
@@ -185,25 +232,42 @@ function discardChoices(hand: Card[], count: number): Action[] {
   return actions
 }
 
-function playChoices(game: Game, player: Player) {
+function attackRange(player: Player) {
+  return player.weapon ? weaponRange[player.weapon] : 1
+}
+
+function playChoices(game: Game, player: Player): Action[] {
   const actions: Action[] = []
+  const hand = new Set(player.hand)
+  for (const card of hand) {
+    if (isWeapon(card) || isArmor(card) || card === '赤兔' || card === '的卢') {
+      actions.push({ type: 'equip', card })
+    }
+  }
+  if (game.phase === 'setup') return [...actions, { type: 'end' }]
+
   const living = turnOrder(game)
   const others = living.slice(1)
-  const inRange = others.filter(target => distance(living, target) <= 1)
-  const hand = new Set(player.hand)
+  const inRange = others.filter(target => distance(living, target) <= attackRange(player))
   if (player.hp < player.maxHp && hand.has('桃')) actions.push({ type: 'heal' })
-  if (!game.attacked && hand.has('杀')) {
+  if (!game.attacked || player.weapon === '诸葛连弩') {
+    const pairs = player.weapon === '丈八蛇矛' ? discardChoices(player.hand, 2) : []
+    const wines = player.hand.filter(card => card === '酒').length
     for (const target of inRange) {
-      actions.push({ type: 'attack', target: target.seat })
-      if (hand.has('酒')) actions.push({ type: 'attack', target: target.seat, wine: true })
+      if (hand.has('杀')) {
+        actions.push({ type: 'attack', target: target.seat })
+        if (wines) actions.push({ type: 'attack', target: target.seat, wine: true })
+      }
+      for (const { cards } of pairs) {
+        actions.push({ type: 'spear', cards, target: target.seat })
+        if (wines > cards.filter(card => card === '酒').length) {
+          actions.push({ type: 'spear', cards, target: target.seat, wine: true })
+        }
+      }
     }
   }
   for (const card of hand) {
     switch (card) {
-      case '赤兔':
-      case '的卢':
-        actions.push({ type: 'equip', card })
-        break
       case '整军':
       case '南蛮入侵':
       case '万箭齐发':
@@ -225,6 +289,7 @@ function playChoices(game: Game, player: Player) {
 function choices(game: Game, player: Player): Action[] {
   const pass: Action = { type: 'pass' }
   switch (game.phase) {
+    case 'setup':
     case 'play':
       return playChoices(game, player)
     case 'discard':
@@ -237,12 +302,22 @@ function choices(game: Game, player: Player): Action[] {
       if (card !== '决斗' && !depth && player.hand.includes('无懈可击')) actions.push({ type: 'counter' })
       if (card === '围营') return [...discardChoices(player.hand, 1), ...actions]
       const required = card === '万箭齐发' ? '闪' : '杀'
+      if (required === '杀' && player.weapon === '丈八蛇矛') {
+        for (const { cards } of discardChoices(player.hand, 2)) actions.push({ type: 'spear', cards })
+      }
       if (!player.hand.includes(required)) return actions
       const response: Action = { type: 'respond', card: required }
       return [response, ...actions]
     }
     case 'dodge':
       return player.hand.includes('闪') ? [{ type: 'dodge' }, pass] : [pass]
+    case 'armor':
+      return [{ type: 'mirror' }, pass]
+    case 'bow': {
+      const actions: Action[] = [pass]
+      for (const card of Object.values(game.players[game.target!].mounts)) actions.push({ type: 'dismount', card })
+      return actions
+    }
     case 'rescue': {
       const actions: Action[] = [pass]
       if (player.hand.includes('桃')) actions.push({ type: 'rescue' })
@@ -366,6 +441,7 @@ export function expireCounters(game: Game, now: number) {
 function finishTarget(game: Game) {
   game.target = null
   game.attackDamage = 1
+  game.attackWeapon = null
   game.rescuers = []
   game.phase = 'play'
   if (!game.trick) return
@@ -381,6 +457,12 @@ function finishTarget(game: Game) {
 
 function checkRescue(game: Game, target: Player) {
   if (target.hp > 0) {
+    // 麒麟弓只在实际造成伤害且目标存活时发动，濒死救援优先。
+    if (game.attackWeapon === '麒麟弓' && game.players[game.turn].alive && Object.keys(target.mounts).length) {
+      game.rescuers = []
+      game.phase = 'bow'
+      return
+    }
     finishTarget(game)
     return
   }
@@ -393,7 +475,13 @@ function checkRescue(game: Game, target: Player) {
 }
 
 function damage(game: Game, target: Player) {
-  const amount = game.phase === 'dodge' ? game.attackDamage : 1
+  const armor = game.attackWeapon === '青釭剑' ? null : target.armor
+  if (armor === '护心镜' && game.phase !== 'armor') {
+    game.phase = 'armor'
+    return
+  }
+  const amount = armor === '白银狮子' ? 1 : game.attackDamage
+  if (amount < game.attackDamage) record(game, `${target.name}的「白银狮子」将伤害减至 1 点`)
   target.hp -= amount
   record(game, `${damageSource(game, target).name}对${target.name}造成了 ${amount} 点伤害`)
   if (target.hp <= 0) {
@@ -404,16 +492,49 @@ function damage(game: Game, target: Player) {
   checkRescue(game, target)
 }
 
+function attack(game: Game, player: Player, seat: number, wine = false) {
+  const target = game.players[seat]
+  if (wine) discard(game, player, '酒')
+  game.attackDamage = wine ? 2 : 1
+  game.attackWeapon = player.weapon
+  game.attacked = true
+  game.target = seat
+  record(game, `${player.name}对${target.name}使用了${wine ? '「酒」和' : ''}「杀」`)
+  if (player.weapon === '青釭剑' && target.armor) record(game, `「青釭剑」令「${target.armor}」本次无效`)
+  // 每次攻击都等待目标确认，避免通过响应时机暴露手牌。
+  game.phase = 'dodge'
+}
+
+function finishResponse(game: Game, player: Player) {
+  if (game.trick!.card === '决斗') {
+    game.target = player.seat === game.turn ? game.trick!.targets[0] : game.turn
+  } else {
+    finishTarget(game)
+  }
+}
+
 function perform(game: Game, player: Player, action: Action) {
   switch (action.type) {
-    case 'equip': {
-      const { card } = action
-      const old = card === '赤兔' ? player.mounts.offense : player.mounts.defense
-      if (old) game.discard.push(old)
-      player.hand.splice(player.hand.indexOf(card), 1)
-      if (card === '赤兔') player.mounts.offense = card
-      else player.mounts.defense = card
-      record(game, `${player.name}${old ? '替换' : '装备'}了「${card}」`)
+    case 'equip':
+      equip(game, player, action.card)
+      break
+    case 'spear':
+      for (const card of action.cards) discard(game, player, card)
+      record(game, `${player.name}发动「丈八蛇矛」，将两张手牌当作「杀」`)
+      if (action.target === undefined) finishResponse(game, player)
+      else attack(game, player, action.target, action.wine)
+      break
+    case 'mirror':
+      removeArmor(game, player)
+      record(game, `${player.name}弃置「护心镜」，抵消了 ${game.attackDamage} 点伤害`)
+      finishTarget(game)
+      break
+    case 'dismount': {
+      const target = game.players[game.target!]
+      delete target.mounts[action.card === '赤兔' ? 'offense' : 'defense']
+      game.discard.push(action.card)
+      record(game, `${player.name}发动「麒麟弓」，弃置了${target.name}的「${action.card}」`)
+      finishTarget(game)
       break
     }
     case 'counter': {
@@ -432,24 +553,12 @@ function perform(game: Game, player: Player, action: Action) {
     case 'respond':
       discard(game, player, action.card)
       record(game, `${player.name}打出了「${action.card}」`)
-      if (game.trick!.card === '决斗') {
-        game.target = player.seat === game.turn ? game.trick!.targets[0] : game.turn
-      } else {
-        finishTarget(game)
-      }
+      finishResponse(game, player)
       break
-    case 'attack': {
-      const target = game.players[action.target]
+    case 'attack':
       discard(game, player, '杀')
-      if (action.wine) discard(game, player, '酒')
-      game.attackDamage = action.wine ? 2 : 1
-      game.attacked = true
-      game.target = action.target
-      record(game, `${player.name}对${target.name}使用了${action.wine ? '「酒」和' : ''}「杀」`)
-      // 每次攻击都等待目标确认，避免通过响应时机暴露手牌。
-      game.phase = 'dodge'
+      attack(game, player, action.target, action.wine)
       break
-    }
     case 'dodge':
       discard(game, player, '闪')
       record(game, `${player.name}打出「闪」，躲过了攻击`)
@@ -461,11 +570,13 @@ function perform(game: Game, player: Player, action: Action) {
       } else if (game.phase === 'rescue') {
         game.rescuers.shift()
         checkRescue(game, game.players[game.target!])
+      } else if (game.phase === 'bow') {
+        finishTarget(game)
       } else if (game.trick?.card === '围营') {
         drawForEffect(game, game.players[game.turn], 2)
         finishTrick(game)
       } else {
-        if (game.trick?.card === '决斗') record(game, `${player.name}在决斗中认输`)
+        if (game.phase === 'trick' && game.trick?.card === '决斗') record(game, `${player.name}在决斗中认输`)
         damage(game, player)
       }
       break
@@ -481,7 +592,7 @@ function perform(game: Game, player: Player, action: Action) {
       break
     }
     case 'end':
-      if (player.hand.length > player.hp) game.phase = 'discard'
+      if (game.phase === 'play' && player.hand.length > player.hp) game.phase = 'discard'
       else nextTurn(game)
       break
     case 'discard':
@@ -495,7 +606,7 @@ function perform(game: Game, player: Player, action: Action) {
 
 // 攻击者退出时，先让其他玩家完成正在进行的响应或救援。
 function skipDepartedTurn(game: Game) {
-  if (!game.players[game.turn].alive && (game.phase === 'play' || game.phase === 'discard')) {
+  if (!game.players[game.turn].alive && (game.phase === 'setup' || game.phase === 'play' || game.phase === 'discard')) {
     nextTurn(game)
   }
 }
@@ -520,6 +631,8 @@ export function leaveGame(game: Game, seats: number[], reason: '主动退出' | 
   if (game.phase === 'rescue' && game.players[game.target!].alive) {
     game.rescuers = game.rescuers.filter(seat => game.players[seat].alive)
     checkRescue(game, game.players[game.target!])
+  } else if (game.phase === 'bow' && !game.players[game.turn].alive) {
+    finishTarget(game)
   } else if (trick && !game.players[game.turn].alive) {
     finishTrick(game)
   } else if (game.target !== null && !game.players[game.target].alive) {
@@ -548,15 +661,16 @@ export function view(game: Game, viewer: number) {
   return {
     viewer, version: game.version, round: game.round, turn: game.turn, actor,
     phase: game.phase, target: game.target, winner: game.winner, attacked: game.attacked,
-    attackDamage: game.phase === 'dodge' ? game.attackDamage : null,
+    attackDamage: game.phase === 'dodge' || game.phase === 'armor' ? game.attackDamage : null,
+    attackWeapon: game.attackWeapon,
     trick: game.trick?.card ?? null,
     targets: game.trick ? [...game.trick.targets] : [],
     counterDepth: game.trick?.depth ?? 0,
     counterMs: game.phase === 'counter' ? Math.max(0, game.trick!.deadline - Date.now()) : 0,
     deckCount: game.deck.length, discardCount: game.discard.length,
-    players: game.players.map(({ seat, name, role, alive, left, hp, maxHp, hand, mounts }) => ({
+    players: game.players.map(({ seat, name, role, alive, left, hp, maxHp, hand, mounts, weapon, armor }) => ({
       seat, name, alive, left, hp, maxHp, handCount: hand.length,
-      mounts: Object.values(mounts),
+      mounts: Object.values(mounts), weapon, armor, range: attackRange(game.players[seat]),
       distance: alive && game.players[viewer].alive && seat !== viewer ? distance(living, game.players[seat]) : null,
       role: seat === viewer || role === '主公' || !alive || game.winner ? role : null,
     })),

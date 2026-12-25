@@ -173,6 +173,7 @@ nav button + button::before {
   width: var(--diameter);
   transform: translateX(-50%);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   gap: .08em;
 }
@@ -230,6 +231,40 @@ nav button + button::before {
   color: var(--ink);
 }
 .target .distance { color: var(--red); border-color: currentColor; }
+.player-info {
+  display: grid;
+  gap: .08em;
+  justify-items: center;
+  white-space: nowrap;
+}
+.player:has(.gear) .player-info {
+  display: flex;
+  align-items: center;
+  gap: .2em;
+  font-size: .91em;
+}
+.gear {
+  display: flex;
+  gap: .12em;
+  white-space: nowrap;
+  font-size: clamp(11px, .68em, 22px);
+  line-height: 1.22;
+  text-shadow: none;
+}
+.gear span {
+  background: #fff1cf;
+  color: #723414;
+  border: 1px solid #b77930;
+  border-radius: .25em;
+  padding-inline: .14em;
+}
+.gear b { margin-left: .12em; }
+.gear .armor {
+  background: #e7f0f2;
+  color: #194666;
+  border-color: #63889a;
+}
+#self .gear { margin: .35em 0; font-size: clamp(11px, .58em, 18px); }
 .player strong { margin-top: .08em; }
 .badge, .identity {
   background: var(--jade);
@@ -314,6 +349,12 @@ nav button + button::before {
   padding-inline: .55em;
   letter-spacing: .03em;
 }
+#controls:has(:nth-child(4)) { gap: .28em; }
+#controls:has(:nth-child(4)) .action {
+  font-size: min(.94em, 3.9cqw);
+  letter-spacing: 0;
+  padding-inline: .36em;
+}
 .action {
   pointer-events: auto;
   background: var(--jade);
@@ -387,6 +428,16 @@ nav button + button::before {
   background-size: 400% 200%;
   color: #302116;
 }
+.card.equipment {
+  background-image: url(./art/equipment.png);
+  background-size: 300% 200%;
+  color: #733814;
+}
+.equipment[data-card="青釭剑"] { background-position: 50% 0; }
+.equipment[data-card="丈八蛇矛"] { background-position: 100% 0; }
+.equipment[data-card="麒麟弓"] { background-position: 0 100%; }
+.equipment[data-card="护心镜"] { background-position: 50% 100%; color: #194666; }
+.equipment[data-card="白银狮子"] { background-position: 100% 100%; color: #194666; }
 .tactic:is([data-card="赤兔"], [data-card="的卢"]) {
   background-image: url(./art/mounts.png);
   background-size: 200% 100%;
@@ -512,6 +563,9 @@ dialog p + p { margin-top: .4em; }
   #piles { bottom: 6.5%; right: 5%; font-size: clamp(15px, 3.5cqw, 22px); }
 }
 @container (width < 540px) {
+  [data-size="8"] .player:has(.gear) .player-info { font-size: .82em; }
+  [data-size="8"] .gear span { padding-inline: 0; }
+  [data-size="8"] .prompt { max-width: 58cqw; font-size: min(4cqw, 15px); }
   header { font-size: 15px; }
   h1 { width: 26cqw; }
   nav { gap: 3.5cqw; }
