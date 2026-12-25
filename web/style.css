@@ -272,8 +272,16 @@ nav button + button::before {
   color: transparent;
   text-shadow: none;
 }
-#hint { margin: .25em 0 .55em; min-height: 1.2em; line-height: 1.2; }
+.prompt { margin: .25em 0 .55em; min-height: 1.2em; line-height: 1.2; }
+#countdown:not(:empty) { color: var(--red); margin-left: .5em; white-space: nowrap; }
+#decision[data-counter] .action { font-size: 1em; padding-inline: .64em; }
 #controls { gap: .7em; justify-content: center; }
+#controls:has(:nth-child(3)) { gap: .45em; }
+#controls:has(:nth-child(3)) .action {
+  font-size: min(1em, 4.1cqw);
+  padding-inline: .55em;
+  letter-spacing: .03em;
+}
 .action {
   pointer-events: auto;
   background: var(--jade);
@@ -338,6 +346,35 @@ nav button + button::before {
 }
 .card[data-card="闪"] { background-position: center; }
 .card[data-card="桃"] { background-position: right; }
+.card.tactic {
+  background-image: url(./art/tricks.png);
+  background-size: 400% 200%;
+  color: #302116;
+}
+.tactic[data-card="合粮"] { background-position: 33.333% 0; }
+.tactic[data-card="围营"] { background-position: 66.667% 0; }
+.tactic[data-card="决斗"] { background-position: 100% 0; }
+.tactic[data-card="南蛮入侵"] { background-position: 0 100%; }
+.tactic[data-card="万箭齐发"] { background-position: 33.333% 100%; }
+.tactic[data-card="无懈可击"] {
+  background-image: url(./art/stone-lion.png);
+  background-size: 100% 100%;
+}
+.tactic::before {
+  content: attr(data-card);
+  position: absolute;
+  left: 6%;
+  top: 9%;
+  background: #fff0d8df;
+  box-shadow: 0 0 .16em .1em #fff0d8df;
+  padding: .04em .06em;
+  writing-mode: vertical-rl;
+  font-size: calc(var(--width) * .245);
+  font-weight: 900;
+  letter-spacing: .02em;
+  line-height: 1;
+  text-shadow: 0 1px #fff7ed;
+}
 .card + .card { margin-left: calc(var(--width) * -.087); }
 #hand.crowded { justify-content: start; }
 #hand.crowded .card:not(:last-child) {
@@ -345,6 +382,17 @@ nav button + button::before {
 }
 #hand.crowded .card + .card { margin-left: 0; }
 #hand.crowded .card[aria-pressed="true"] { z-index: auto; }
+#hand.long {
+  overflow-x: auto;
+  padding: calc(var(--width) * .2) 4px 6px;
+  margin-top: calc(var(--width) * -.2);
+  scrollbar-width: thin;
+}
+#hand.long .card {
+  transform: translateY(calc(0% - var(--lift, 0%)));
+}
+#hand.long .card:not(:last-child) { margin-right: calc(var(--width) * -.43); }
+#hand.crowded .card:hover { z-index: auto; }
 .card[aria-disabled="true"] { cursor: default; }
 @media (hover: hover) {
   .card:hover { z-index: 2; --lift: 5%; }
@@ -412,7 +460,7 @@ dialog p + p { margin-top: .4em; }
   #phase { font-size: 2em; }
   .title { gap: .35em; }
   .title svg { width: 1.7em; }
-  #hint { font-size: .94em; margin: .5em 0 .75em; }
+  .prompt { font-size: .94em; margin: .5em 0 .75em; }
   .action { padding: .47em .85em; }
   #hand { top: 62%; width: 92%; --width: min(17.5cqw, 12cqh); }
   .card + .card { margin-left: calc(var(--width) * -.18); }
@@ -428,7 +476,8 @@ dialog p + p { margin-top: .4em; }
   nav button { flex-direction: column; gap: .2em; font-size: 13px; }
   nav svg { width: 1.55em; height: 1.55em; }
   #decision { top: 39%; width: 75%; }
-  #hint { max-width: 62cqw; margin-inline: auto; }
+  .prompt { max-width: 65cqw; margin-inline: auto; }
+  #decision[data-counter] .action { font-size: min(4cqw, 16px); }
   .title svg { width: 1.15em; }
   .action { font-size: 1em; padding: .6em .75em; }
   #hand { top: 64%; --width: min(20.5cqw, 12cqh); }

@@ -1,4 +1,5 @@
 import type { Action, Card, GameView, Role } from '../game.ts'
+import seal from './art/seal-playing.svg?raw'
 
 type Mode = 'online' | 'local'
 type Table = GameView & { id: string, mode: Mode }
@@ -15,16 +16,30 @@ const goals: Record<Role, string> = {
   内奸: '先除掉忠臣与反贼，最后击败主公',
 }
 const art = [0, 4, 3, 2, 1, 5, 6, 7]
+const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')!
+// 按角色座次配色，与本局抽到的隐藏身份无关。
+const seatIcons = [
+  '#c32629', '#3b4967', '#d96109', '#7e9eb4',
+  '#006885', '#457718', '#783ca1', '#b72c76',
+].map(color => 'data:image/svg+xml,' + encodeURIComponent(seal.replace('currentColor', color)))
 const labels: Record<Card, string> = {
   杀: '选择一名相邻玩家进行攻击',
   闪: '受到攻击时抵消伤害',
   桃: '回复一点体力，或救援濒死玩家',
+  整军: '摸 3 张牌，再从全部手牌中弃 2 张',
+  合粮: '选择一名其他玩家，各摸 1 张，不能被抵消',
+  围营: '相邻玩家弃 1 张牌，或让你摸 2 张',
+  决斗: '对方先出杀，双方轮流出杀，认输者受 1 点伤害',
+  南蛮入侵: '其他玩家各出 1 张杀，否则受到 1 点伤害',
+  万箭齐发: '其他玩家各出 1 张闪，否则受到 1 点伤害',
+  无懈可击: '抵消对自己的锦囊效果，也可反制对方的无懈可击',
 }
 
 let game: Table
 let busy = false
 let mode: Mode = 'local'
 let timer: number | undefined
+let countdown: number | undefined
 const selected = new Set<number>()
 const table = byId('table')
 const roomId = new URLSearchParams(location.search).get('room')
@@ -33,8 +48,12 @@ function has(type: Action['type']) {
   return game.actions.some(action => action.type === type)
 }
 
-function attackFor(seat: number) {
-  return game.actions.find(action => action.type === 'attack' && action.target === seat)
+function actionFor(seat: number) {
+  const card = selectedCard()
+  return game.actions.find(action => {
+    if (action.type === 'attack') return card === '杀' && action.target === seat
+    return action.type === 'trick' && action.card === card && action.target === seat
+  })
 }
 
 function portrait(seat: number) {
@@ -58,16 +77,15 @@ function showPlayers() {
   byId('self').classList.toggle('out', !me.alive)
   byId('self').innerHTML = `${portrait(me.seat)}
     <div><span class="identity">${me.role}</span><strong>${me.name}</strong>${health(me)}</div>`
-  const picking = game.phase === 'play' && selectedCard() === '杀'
   byId('rivals').innerHTML = rivals.map(player => {
     const { seat, name, alive, handCount, role } = player
-    const target = picking && attackFor(seat)
-    const active = alive && (game.actor === seat || (game.turn === seat && !game.winner))
+    const target = actionFor(seat)
+    const active = alive && !game.winner && (game.turn === seat || game.actor === seat)
     const state = [active && 'active', target && 'target', !alive && 'out'].filter(Boolean).join(' ')
     const status = player.left ? '已退出' : '阵亡'
     const description = `${name}，${role ?? '身份未知'}，${alive ? `体力 ${player.hp}，手牌 ${handCount} 张` : status}`
     return `<button class="player ${state}" data-seat="${seat}" ${target ? '' : 'disabled'}
-        aria-label="${target ? '攻击' : ''}${description}">
+        aria-label="${target ? '选择目标' : ''}${description}">
         ${portrait(seat)}
         <span class="badge ${role ? 'known' : ''}">${role ?? '?'}</span>
         <strong>${name}</strong>
@@ -83,9 +101,12 @@ function selectedCard() {
 
 function playable(card: Card) {
   if (has('discard')) return true
+  if (card === '无懈可击') return has('counter')
+  if (game.phase === 'trick') return game.actions.some(a => a.type === 'respond' && a.card === card)
   if (card === '杀') return has('attack')
   if (card === '闪') return has('dodge')
-  return has('heal') || has('rescue')
+  if (card === '桃') return has('heal') || has('rescue')
+  return game.actions.some(a => a.type === 'trick' && a.card === card)
 }
 
 function showHand() {
@@ -93,10 +114,11 @@ function showHand() {
   const count = game.hand.length
   hand.style.setProperty('--gaps', String(count - 1))
   hand.classList.toggle('crowded', count > 6)
+  hand.classList.toggle('long', count > 9)
   hand.innerHTML = game.hand.map((card, i) => {
     const offset = (i - (count - 1) / 2) / Math.max(2.5, (count - 1) / 2)
     const style = `--angle:${offset * 7}deg; --drop:${offset ** 2 * 8}%;`
-    return `<button class="card" data-card="${card}" data-index="${i}" style="${style}"
+    return `<button class="card${card.length > 1 ? ' tactic' : ''}" data-card="${card}" data-index="${i}" style="${style}"
         aria-label="${card}" aria-pressed="${selected.has(i)}"
         aria-disabled="${!playable(card)}" title="${card} · ${labels[card]}"></button>`
   }).join('')
@@ -118,6 +140,60 @@ function button(label: string, click: () => void, secondary = false) {
   return button
 }
 
+function counterButton() {
+  button('打出无懈可击', () => send({ type: 'counter' })).disabled = !has('counter')
+}
+
+function showCounter() {
+  const card = game.trick!
+  if (game.actor !== game.viewer) {
+    decision(card, `等待${game.players[game.actor!].name}响应`)
+    return
+  }
+  const opponent = game.viewer === game.turn ? game.target! : game.turn
+  const against = game.counterDepth ? '无懈可击' : card
+  decision(card, `抵消${game.players[opponent].name}的「${against}」？`)
+  button('放弃抵消', () => send({ type: 'pass' }), true)
+  counterButton()
+}
+
+function discardCount() {
+  if (game.trick === '围营') return 1
+  if (game.trick === '整军') return 2
+  return game.hand.length - game.players[game.viewer].hp
+}
+
+function showDiscard() {
+  const count = discardCount()
+  const cards = [...selected].map(i => game.hand[i]).sort()
+  const match = game.actions.find(action => action.type === 'discard' &&
+    action.cards.length === cards.length && action.cards.toSorted().every((card, i) => card === cards[i]))
+  if (game.trick === '围营') {
+    const user = game.players[game.turn].name
+    decision('围营', `弃置 1 张手牌，或让${user}摸 2 张牌`)
+    button('让对方摸牌', () => send({ type: 'pass' }), true)
+  } else {
+    decision(game.trick ?? '弃牌阶段', `需弃 ${count} 张，已选 ${selected.size} 张`)
+  }
+  button('确认弃牌', () => send(match!)).disabled = !match
+  if (game.trick === '围营' && !game.counterDepth) counterButton()
+}
+
+function showTrickResponse() {
+  const card = game.trick!
+  const required = card === '万箭齐发' ? '闪' : '杀'
+  const opponent = game.viewer === game.turn ? game.targets[0] : game.turn
+  const name = game.players[opponent].name
+  const response = game.actions.find(action => action.type === 'respond')
+  const allowCounter = card !== '决斗' && !game.counterDepth
+  const duel = card === '决斗'
+  const hint = allowCounter ? `应对${name}，可出${required}或无懈可击` : `应对${name}，请打出一张「${required}」`
+  decision(card, hint)
+  button('承受伤害', () => send({ type: 'pass' }), true)
+  button(`打出${required}`, () => send(response!)).disabled = !response
+  if (allowCounter) counterButton()
+}
+
 function showDecision() {
   const me = game.players[game.viewer]
   if (me.left) {
@@ -134,52 +210,52 @@ function showDecision() {
     button('再来一局', () => start(game.mode, game.players.length))
     return
   }
+  if (game.phase === 'counter') return showCounter()
   if (game.actor !== game.viewer) {
     let title = `${current.name}的回合`
     if (game.phase === 'rescue') title = `等待${game.players[game.actor!].name}救援`
     if (game.phase === 'dodge') title = `${target!.name}响应中`
     if (game.phase === 'discard') title = `${current.name}弃牌`
+    if (game.phase === 'trick') {
+      decision(game.trick!, `等待${target!.name}响应`)
+      return
+    }
     decision(title, game.log.at(-1)!.text)
     return
   }
 
-  if (game.phase === 'discard') {
-    const count = game.hand.length - me.hp
-    decision('弃牌阶段', `需弃 ${count} 张，已选 ${selected.size} 张`)
-    const cards = [...selected].map(i => game.hand[i]).sort(cardOrder)
-    const match = game.actions.find(action => action.type === 'discard' &&
-      action.cards.length === cards.length &&
-      action.cards.every((card, i) => card === cards[i]))
-    button('确认弃牌', () => send(match!)).disabled = !match
-    return
-  }
+  if (game.phase === 'discard' || (game.phase === 'trick' && game.trick === '围营')) return showDiscard()
+  if (game.phase === 'trick') return showTrickResponse()
   if (game.phase === 'dodge' || game.phase === 'rescue') {
     const dodge = game.phase === 'dodge'
     const title = dodge ? '遭到攻击' : '濒死救援'
-    const hint = dodge ? `${current.name}对你使用了「杀」，是否打出「闪」？` : `${target!.name}濒死，是否用「桃」救援？`
+    const hint = dodge ? `${current.name}对你使用了「杀」，是否打出「闪」？`
+      : target === me ? '你已濒死，是否用「桃」自救？' : `${target!.name}濒死，是否用「桃」救援？`
     decision(title, hint)
     button(dodge ? '承受伤害' : '放弃救援', () => send({ type: 'pass' }), true)
     const response = game.phase
     button(dodge ? '打出闪' : '使用桃', () => send({ type: response })).disabled = !has(response)
     return
   }
-  if (selectedCard() === '杀') {
+  const card = selectedCard()
+  if (card === '杀') {
     decision('选择目标', '点击高亮头像使用「杀」')
     button('取消选择', clearSelection, true)
-  } else if (selectedCard() === '桃') {
+  } else if (card === '桃') {
     decision('回复体力', `当前体力 ${me.hp} / ${me.maxHp}`)
     button('取消', clearSelection, true)
     button('使用桃', () => send({ type: 'heal' }))
+  } else if (card) {
+    const single = game.actions.find(a => a.type === 'trick' && a.card === card && a.target === undefined)
+    decision(card, labels[card])
+    button('取消选择', clearSelection, true)
+    if (single) button('确认使用', () => send(single))
   } else {
     const last = game.log.at(-1)!.text
-    const prompt = has('attack') || has('heal') ? '请选择手牌' : '暂无可用手牌'
+    const prompt = has('attack') || has('heal') || has('trick') ? '请选择手牌' : '暂无可用手牌'
     decision('你的回合', game.attacked ? last : prompt)
     button('结束出牌', () => send({ type: 'end' }))
   }
-}
-
-function cardOrder(a: Card, b: Card) {
-  return '杀闪桃'.indexOf(a) - '杀闪桃'.indexOf(b)
 }
 
 function clearSelection() {
@@ -194,7 +270,10 @@ function choose(index: number) {
   const card = game.hand[index]
   if (!playable(card)) {
     if (game.phase === 'play' && !selected.size) {
-      byId('hint').textContent = { 闪: '受到攻击时才可使用「闪」', 桃: '体力已满', 杀: '本回合已使用过「杀」' }[card]
+      const reasons: Partial<Record<Card, string>> = {
+        闪: '需要响应时才可使用「闪」', 桃: '体力已满', 杀: '本回合已使用过「杀」',
+      }
+      byId('hint').textContent = reasons[card] ?? labels[card]
     }
     return
   }
@@ -202,10 +281,14 @@ function choose(index: number) {
     send({ type: game.phase })
     return
   }
+  if (card === '无懈可击' && !has('discard')) return send({ type: 'counter' })
+  if (game.phase === 'trick' && game.trick !== '围营') {
+    return send(game.actions.find(a => a.type === 'respond')!)
+  }
   if (selected.has(index)) selected.delete(index)
   else {
-    if (game.phase === 'play') selected.clear()
-    if (game.phase === 'discard' && selected.size >= game.hand.length - game.players[game.viewer].hp) return
+    if (game.phase === 'play' || game.trick === '围营') selected.clear()
+    else if (selected.size >= discardCount()) return
     selected.add(index)
   }
   showHand()
@@ -257,6 +340,22 @@ function conceal() {
   table.dataset.screen = 'message'
 }
 
+function showCountdown(milliseconds: number) {
+  window.clearInterval(countdown)
+  const label = byId('countdown')
+  label.textContent = ''
+  byId('decision').toggleAttribute('data-counter', milliseconds > 0)
+  if (!milliseconds) return
+  const end = performance.now() + milliseconds
+  function tick() {
+    const seconds = Math.max(0, Math.ceil((end - performance.now()) / 1000))
+    label.textContent = `${seconds} 秒`
+    if (!seconds) window.clearInterval(countdown)
+  }
+  countdown = window.setInterval(tick, 200)
+  tick()
+}
+
 function showState(state: Lobby | Table) {
   byId('leave').hidden = state.mode !== 'online' ||
     (!('joined' in state) && (!!state.winner || !state.players[state.viewer].alive))
@@ -265,7 +364,9 @@ function showState(state: Lobby | Table) {
     return
   }
   const switching = game?.viewer !== state.viewer || table.dataset.screen !== 'playing'
+  if (game?.viewer !== state.viewer) favicon.href = seatIcons[state.viewer]
   game = state
+  showCountdown(game.counterMs)
   if (switching && game.mode === 'local' && !game.winner) {
     conceal()
     const player = game.players[game.viewer]
@@ -292,6 +393,7 @@ async function request(path: string, key: string, body?: object) {
 
 function showError(message: string, retry: () => void) {
   conceal()
+  showCountdown(0)
   decision('暂时无法进入', message)
   button('重试', retry)
 }
@@ -330,6 +432,7 @@ async function sync(route: 'view' | 'join' | 'actions' | 'leave', action?: Actio
     if (!response.ok) {
       const { error } = await response.json()
       conceal()
+      showCountdown(0)
       decision('无法加入', error)
       button('返回首页', () => location.assign('/'))
       return
@@ -344,7 +447,10 @@ async function sync(route: 'view' | 'join' | 'actions' | 'leave', action?: Actio
     }
     if ('joined' in state || (state.mode === 'online' && !state.winner && !state.players[state.viewer].left)) {
       const delay = 'joined' in state || state.actor !== state.viewer ? 900 : 5000
-      timer = window.setTimeout(() => sync('view'), delay)
+      const remaining = 'joined' in state || state.phase !== 'counter' ? delay : state.counterMs + 20
+      timer = window.setTimeout(() => sync('view'), Math.min(delay, remaining))
+    } else if (state.mode === 'local' && state.phase === 'counter') {
+      timer = window.setTimeout(() => sync('view'), state.counterMs + 20)
     }
   } catch {
     const reconnect = () => sync(route === 'join' ? 'join' : 'view')
@@ -376,8 +482,9 @@ byId('hand').onclick = event => {
 }
 byId('rivals').onclick = event => {
   const target = (event.target as Element).closest<HTMLElement>('[data-seat]')
-  const attack = attackFor(Number(target?.dataset.seat))
-  if (attack && selectedCard() === '杀') send(attack)
+  if (!target) return
+  const action = actionFor(Number(target.dataset.seat))
+  if (action) send(action)
 }
 for (const opener of document.querySelectorAll<HTMLButtonElement>('[data-dialog]')) {
   opener.onclick = () => {

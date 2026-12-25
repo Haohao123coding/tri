@@ -1,14 +1,27 @@
 import { isDeepStrictEqual } from 'node:util'
 
 export type Role = '主公' | '忠臣' | '反贼' | '内奸'
-export type Card = '杀' | '闪' | '桃'
+const tricks = ['整军', '合粮', '围营', '决斗', '南蛮入侵', '万箭齐发', '无懈可击'] as const
+type Trick = typeof tricks[number]
+type PlayableTrick = Exclude<Trick, '无懈可击'>
+export type Card = '杀' | '闪' | '桃' | Trick
 type Winner = '主公与忠臣' | '反贼' | '内奸'
-type Phase = 'play' | 'dodge' | 'rescue' | 'discard' | 'over'
+type Phase = 'play' | 'dodge' | 'rescue' | 'discard' | 'counter' | 'trick' | 'over'
 
 export type Action =
   | { type: 'attack', target: number }
+  | { type: 'trick', card: PlayableTrick, target?: number }
+  | { type: 'respond', card: '杀' | '闪' }
   | { type: 'discard', cards: Card[] }
-  | { type: 'heal' | 'dodge' | 'rescue' | 'pass' | 'end' }
+  | { type: 'heal' | 'dodge' | 'rescue' | 'pass' | 'counter' | 'end' }
+
+interface PendingTrick {
+  card: PlayableTrick
+  targets: number[]
+  counters: number // 整张锦囊结算完后一起弃置
+  depth: number // 当前目标这一轮打出的无懈可击张数
+  deadline: number
+}
 
 interface Player {
   seat: number
@@ -30,6 +43,7 @@ export interface Game {
   phase: Phase
   attacked: boolean
   target: number | null
+  trick: PendingTrick | null
   rescuers: number[]
   winner: Winner | null
   version: number
@@ -58,11 +72,12 @@ export function createGame(size: 5 | 8): Game {
     ...Array<Card>(54).fill('杀'),
     ...Array<Card>(18).fill('闪'),
     ...Array<Card>(8).fill('桃'),
+    ...tricks.flatMap(card => [card, card, card]),
   ]
   const game: Game = {
     players, deck: shuffle(deck), discard: [], round: 0,
     turn: players.findIndex(player => player.role === '主公'),
-    phase: 'play', attacked: false, target: null, rescuers: [],
+    phase: 'play', attacked: false, target: null, trick: null, rescuers: [],
     winner: null, version: 0, log: [],
   }
   for (const player of players) draw(game, player, 4)
@@ -77,12 +92,19 @@ function record(game: Game, text: string) {
 function draw(game: Game, player: Player, count: number) {
   for (let i = 0; i < count; i++) {
     if (!game.deck.length) {
+      if (!game.discard.length) return i
       game.deck = shuffle(game.discard)
       game.discard = []
       record(game, '弃牌堆洗成了新的牌堆')
     }
     player.hand.push(game.deck.pop()!)
   }
+  return count
+}
+
+function drawForEffect(game: Game, player: Player, count: number) {
+  const drawn = draw(game, player, count)
+  record(game, `${player.name}摸了 ${drawn} 张牌`)
 }
 
 function discard(game: Game, player: Player, card: Card) {
@@ -91,9 +113,9 @@ function discard(game: Game, player: Player, card: Card) {
 }
 
 // 从当前回合玩家开始，座位编号沿逆时针增加。
-function turnOrder(game: Game) {
-  const { players, turn } = game
-  return [...players.slice(turn), ...players.slice(0, turn)].filter(player => player.alive)
+function turnOrder(game: Game, start = game.turn) {
+  const { players } = game
+  return [...players.slice(start), ...players.slice(0, start)].filter(player => player.alive)
 }
 
 function beginTurn(game: Game) {
@@ -101,8 +123,8 @@ function beginTurn(game: Game) {
   if (player.role === '主公') game.round++
   game.phase = 'play'
   game.attacked = false
-  draw(game, player, 2)
-  record(game, `${player.name}的回合，摸了 2 张牌`)
+  const drawn = draw(game, player, 2)
+  record(game, `${player.name}的回合，摸了 ${drawn} 张牌`)
 }
 
 function nextTurn(game: Game) {
@@ -112,50 +134,89 @@ function nextTurn(game: Game) {
 
 export function actorSeat(game: Game) {
   if (game.phase === 'over') return null
-  if (game.phase === 'dodge') return game.target
+  if (game.phase === 'counter') return game.trick!.depth % 2 ? game.turn : game.target
+  if (game.phase === 'dodge' || game.phase === 'trick') return game.target
   if (game.phase === 'rescue') return game.rescuers[0]
   return game.turn
 }
 
-// 同名牌等价，只列出不同的弃牌组合。
+// 同名牌等价，按牌名分组，避免生成同一组合的不同排列。
 function discardChoices(hand: Card[], count: number): Action[] {
-  const amounts = (card: Card) => hand.filter(item => item === card).length
-  const choices: Action[] = []
-  for (let kills = Math.min(count, amounts('杀')); kills >= 0; kills--) {
-    for (let dodges = Math.min(count - kills, amounts('闪')); dodges >= 0; dodges--) {
-      const heals = count - kills - dodges
-      if (heals > amounts('桃')) continue
-      const cards: Card[] = [
-        ...Array<Card>(kills).fill('杀'),
-        ...Array<Card>(dodges).fill('闪'),
-        ...Array<Card>(heals).fill('桃'),
-      ]
-      choices.push({ type: 'discard', cards })
+  if (count > hand.length) return []
+  const groups = new Map<Card, number>()
+  for (const card of hand) groups.set(card, (groups.get(card) ?? 0) + 1)
+  const entries = [...groups]
+  const actions: Action[] = []
+
+  function collect(index: number, picked: Card[], remaining: number) {
+    const need = count - picked.length
+    if (need === 0) {
+      actions.push({ type: 'discard', cards: picked })
+      return
+    }
+    const [card, copies] = entries[index]
+    const rest = remaining - copies
+    for (let take = Math.min(need, copies); take >= Math.max(0, need - rest); take--) {
+      collect(index + 1, picked.concat(Array<Card>(take).fill(card)), rest)
     }
   }
-  return choices
+  collect(0, [], hand.length)
+  return actions
+}
+
+function playChoices(game: Game, player: Player) {
+  const actions: Action[] = []
+  const living = turnOrder(game)
+  const adjacent = new Set([living[1], living.at(-1)!])
+  const hand = new Set(player.hand)
+  if (player.hp < player.maxHp && hand.has('桃')) actions.push({ type: 'heal' })
+  if (!game.attacked && hand.has('杀')) {
+    for (const target of adjacent) actions.push({ type: 'attack', target: target.seat })
+  }
+  for (const card of hand) {
+    switch (card) {
+      case '整军':
+      case '南蛮入侵':
+      case '万箭齐发':
+        actions.push({ type: 'trick', card })
+        break
+      case '合粮':
+      case '决斗':
+      case '围营':
+        for (const target of living.slice(1)) {
+          if (card === '围营' && !adjacent.has(target)) continue
+          actions.push({ type: 'trick', card, target: target.seat })
+        }
+        break
+    }
+  }
+  actions.push({ type: 'end' })
+  return actions
 }
 
 function choices(game: Game, player: Player): Action[] {
+  const pass: Action = { type: 'pass' }
   switch (game.phase) {
-    case 'play': {
-      const actions: Action[] = []
-      if (player.hp < player.maxHp && player.hand.includes('桃')) actions.push({ type: 'heal' })
-      if (!game.attacked && player.hand.includes('杀')) {
-        const living = turnOrder(game)
-        const adjacent = new Set([living[1], living.at(-1)!])
-        for (const target of adjacent) actions.push({ type: 'attack', target: target.seat })
-      }
-      actions.push({ type: 'end' })
-      return actions
-    }
+    case 'play':
+      return playChoices(game, player)
     case 'discard':
-      return discardChoices(player.hand, player.hand.length - player.hp)
+      return discardChoices(player.hand, game.trick ? 2 : player.hand.length - player.hp)
+    case 'counter':
+      return player.hand.includes('无懈可击') ? [{ type: 'counter' }, pass] : [pass]
+    case 'trick': {
+      const { card, depth } = game.trick!
+      const actions: Action[] = [pass]
+      if (card !== '决斗' && !depth && player.hand.includes('无懈可击')) actions.push({ type: 'counter' })
+      if (card === '围营') return [...discardChoices(player.hand, 1), ...actions]
+      const required = card === '万箭齐发' ? '闪' : '杀'
+      if (!player.hand.includes(required)) return actions
+      const response: Action = { type: 'respond', card: required }
+      return [response, ...actions]
+    }
     case 'dodge':
-      if (!player.hand.includes('闪')) return [{ type: 'pass' }]
-      return [{ type: 'dodge' }, { type: 'pass' }]
+      return player.hand.includes('闪') ? [{ type: 'dodge' }, pass] : [pass]
     case 'rescue':
-      return [{ type: 'rescue' }, { type: 'pass' }]
+      return player.hand.includes('桃') ? [{ type: 'rescue' }, pass] : [pass]
     case 'over':
       return []
   }
@@ -173,6 +234,7 @@ function checkWinner(players: Player[]): Winner | null {
 function settleWinner(game: Game) {
   game.winner = checkWinner(game.players)
   if (game.winner) {
+    if (game.trick) finishTrick(game)
     game.phase = 'over'
     game.target = null
     game.rescuers = []
@@ -181,53 +243,157 @@ function settleWinner(game: Game) {
   return game.winner
 }
 
+function damageSource(game: Game, victim: Player) {
+  if (game.trick?.card === '决斗' && victim.seat === game.turn) {
+    return game.players[game.trick.targets[0]]
+  }
+  return game.players[game.turn]
+}
+
 function eliminate(game: Game, victim: Player) {
   victim.alive = false
   game.discard.push(...victim.hand.splice(0))
   record(game, `${victim.name}阵亡，身份为${victim.role}`)
   if (settleWinner(game)) return
-  const killer = game.players[game.turn]
+  const killer = damageSource(game, victim)
   if (!killer.alive) return
   if (victim.role === '反贼') {
-    draw(game, killer, 3)
-    record(game, `${killer.name}击杀反贼，摸了 3 张牌`)
+    const drawn = draw(game, killer, 3)
+    record(game, `${killer.name}击杀反贼，摸了 ${drawn} 张牌`)
   } else if (victim.role === '忠臣' && killer.role === '主公') {
     game.discard.push(...killer.hand.splice(0))
     record(game, '主公击杀忠臣，弃掉了全部手牌')
   }
 }
 
-function finishAttack(game: Game) {
+function finishTrick(game: Game) {
+  const trick = game.trick!
+  game.discard.push(trick.card)
+  for (let i = 0; i < trick.counters; i++) game.discard.push('无懈可击')
+  game.trick = null
+  game.target = null
+  game.phase = 'play'
+}
+
+function startTrick(game: Game, user: Player, action: Extract<Action, { type: 'trick' }>) {
+  const { card, target } = action
+  const others = turnOrder(game).slice(1).map(player => player.seat)
+  let targets = others
+  if (card === '整军') targets = [user.seat]
+  else if (target !== undefined) targets = [target]
+  user.hand.splice(user.hand.indexOf(card), 1)
+  game.trick = { card, targets, counters: 0, depth: 0, deadline: 0 }
+  const names = targets.map(seat => game.players[seat].name).join('、')
+  record(game, `${user.name}对${names}使用了「${card}」`)
+  switch (card) {
+    case '整军':
+      drawForEffect(game, user, 3)
+      if (user.hand.length >= 2) {
+        game.phase = 'discard'
+      } else {
+        record(game, `${user.name}弃置了 ${user.hand.length} 张牌`)
+        game.discard.push(...user.hand.splice(0))
+        finishTrick(game)
+      }
+      break
+    case '合粮':
+      drawForEffect(game, user, 1)
+      drawForEffect(game, game.players[targets[0]], 1)
+      finishTrick(game)
+      break
+    default:
+      game.target = targets[0]
+      if (card === '决斗') askCounter(game)
+      else game.phase = 'trick'
+  }
+}
+
+function askCounter(game: Game) {
+  game.phase = 'counter'
+  game.trick!.deadline = Date.now() + 15_000
+}
+
+function resolveCounters(game: Game) {
+  const { card, depth } = game.trick!
+  const target = game.players[game.target!].name
+  if (depth % 2) {
+    record(game, `「${card}」对${target}的效果被抵消`)
+    finishTarget(game)
+  } else {
+    if (depth) record(game, `「${card}」对${target}继续生效`)
+    game.phase = 'trick'
+  }
+}
+
+export function expireCounters(game: Game, now: number) {
+  if (game.phase !== 'counter' || now < game.trick!.deadline) return
+  resolveCounters(game)
+  game.version++
+}
+
+function finishTarget(game: Game) {
   game.target = null
   game.rescuers = []
   game.phase = 'play'
+  if (!game.trick) return
+  game.trick.targets.shift()
+  if (!game.players[game.turn].alive || !game.trick.targets.length) {
+    finishTrick(game)
+    return
+  }
+  game.target = game.trick.targets[0]
+  game.trick.depth = 0
+  game.phase = 'trick'
 }
 
 function checkRescue(game: Game, target: Player) {
   if (target.hp > 0) {
-    finishAttack(game)
+    finishTarget(game)
     return
   }
   if (game.rescuers.length) {
     game.phase = 'rescue'
     return
   }
-  finishAttack(game)
   eliminate(game, target)
+  if (!game.winner) finishTarget(game)
 }
 
 function damage(game: Game, target: Player) {
   target.hp--
-  record(game, `${game.players[game.turn].name}对${target.name}造成了 1 点伤害`)
+  record(game, `${damageSource(game, target).name}对${target.name}造成了 1 点伤害`)
   if (target.hp <= 0) {
     record(game, `${target.name}濒死，等待救援`)
-    game.rescuers = turnOrder(game).filter(player => player.hand.includes('桃')).map(player => player.seat)
+    // 包括濒死者本人，询问顺序不透露谁持有桃。
+    game.rescuers = turnOrder(game).map(player => player.seat)
   }
   checkRescue(game, target)
 }
 
 function perform(game: Game, player: Player, action: Action) {
   switch (action.type) {
+    case 'counter': {
+      const trick = game.trick!
+      const against = trick.depth ? '无懈可击' : trick.card
+      player.hand.splice(player.hand.indexOf('无懈可击'), 1)
+      trick.counters++
+      trick.depth++
+      record(game, `${player.name}对「${against}」使用了「无懈可击」`)
+      askCounter(game)
+      break
+    }
+    case 'trick':
+      startTrick(game, player, action)
+      break
+    case 'respond':
+      discard(game, player, action.card)
+      record(game, `${player.name}打出了「${action.card}」`)
+      if (game.trick!.card === '决斗') {
+        game.target = player.seat === game.turn ? game.trick!.targets[0] : game.turn
+      } else {
+        finishTarget(game)
+      }
+      break
     case 'attack': {
       const target = game.players[action.target]
       discard(game, player, '杀')
@@ -241,13 +407,20 @@ function perform(game: Game, player: Player, action: Action) {
     case 'dodge':
       discard(game, player, '闪')
       record(game, `${player.name}打出「闪」，躲过了攻击`)
-      finishAttack(game)
+      finishTarget(game)
       break
     case 'pass':
-      if (game.phase === 'dodge') damage(game, player)
-      else {
+      if (game.phase === 'counter') {
+        resolveCounters(game)
+      } else if (game.phase === 'rescue') {
         game.rescuers.shift()
         checkRescue(game, game.players[game.target!])
+      } else if (game.trick?.card === '围营') {
+        drawForEffect(game, game.players[game.turn], 2)
+        finishTrick(game)
+      } else {
+        if (game.trick?.card === '决斗') record(game, `${player.name}在决斗中认输`)
+        damage(game, player)
       }
       break
     case 'heal':
@@ -257,10 +430,7 @@ function perform(game: Game, player: Player, action: Action) {
       target.hp++
       const recipient = target === player ? '自己' : target.name
       record(game, `${player.name}用「桃」为${recipient}回复了 1 点体力`)
-      if (game.phase === 'rescue') {
-        if (!player.hand.includes('桃')) game.rescuers.shift()
-        checkRescue(game, target)
-      }
+      if (game.phase === 'rescue') checkRescue(game, target)
       break
     }
     case 'end':
@@ -270,7 +440,8 @@ function perform(game: Game, player: Player, action: Action) {
     case 'discard':
       for (const card of action.cards) discard(game, player, card)
       record(game, `${player.name}弃置了 ${action.cards.length} 张牌`)
-      nextTurn(game)
+      if (game.trick) finishTrick(game)
+      else nextTurn(game)
       break
   }
 }
@@ -294,11 +465,20 @@ export function leaveGame(game: Game, seats: number[], reason: '主动退出' | 
   }
   game.version++
   if (settleWinner(game)) return
-  if (game.target !== null && !game.players[game.target].alive) {
-    finishAttack(game)
-  } else if (game.phase === 'rescue') {
+  const trick = game.trick
+  if (trick) {
+    // 已经造成的伤害仍需完成救援，后面尚未轮到的离场玩家直接跳过。
+    trick.targets = trick.targets.filter((seat, index) => index === 0 || game.players[seat].alive)
+  }
+  if (game.phase === 'rescue' && game.players[game.target!].alive) {
     game.rescuers = game.rescuers.filter(seat => game.players[seat].alive)
     checkRescue(game, game.players[game.target!])
+  } else if (trick && !game.players[game.turn].alive) {
+    finishTrick(game)
+  } else if (game.target !== null && !game.players[game.target].alive) {
+    finishTarget(game)
+  } else if (trick?.card === '决斗' && !game.players[trick.targets[0]].alive) {
+    finishTrick(game)
   }
   skipDepartedTurn(game)
 }
@@ -320,6 +500,10 @@ export function view(game: Game, viewer: number) {
   return {
     viewer, version: game.version, round: game.round, turn: game.turn, actor,
     phase: game.phase, target: game.target, winner: game.winner, attacked: game.attacked,
+    trick: game.trick?.card ?? null,
+    targets: game.trick ? [...game.trick.targets] : [],
+    counterDepth: game.trick?.depth ?? 0,
+    counterMs: game.phase === 'counter' ? Math.max(0, game.trick!.deadline - Date.now()) : 0,
     deckCount: game.deck.length, discardCount: game.discard.length,
     players: game.players.map(({ seat, name, role, alive, left, hp, maxHp, hand }) => ({
       seat, name, alive, left, hp, maxHp, handCount: hand.length,

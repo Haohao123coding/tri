@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { extname } from 'node:path'
 import { networkInterfaces } from 'node:os'
 import type { ViteDevServer } from 'vite'
-import { actorSeat, createGame, leaveGame, submit, view, type Game } from './game.ts'
+import { actorSeat, createGame, expireCounters, leaveGame, submit, view, type Game } from './game.ts'
 
 const lan = process.argv.includes('--lan') && !process.argv.includes('--dev')
 const port = Number(process.env.PORT ?? 56790)
@@ -13,6 +13,7 @@ const contentTypes = new Map([
   ['.js', 'text/javascript'],
   ['.css', 'text/css'],
   ['.png', 'image/png'],
+  ['.svg', 'image/svg+xml'],
 ])
 
 let vite: ViteDevServer | undefined
@@ -35,7 +36,8 @@ interface Room {
 const rooms = new Map<string, Room>()
 const disconnectTimeout = 60_000
 
-function expireSeats(room: Room, now: number) {
+function updateRoom(room: Room, now: number) {
+  if (room.game) expireCounters(room.game, now)
   if (room.mode !== 'online' || room.game?.winner) return
   const cutoff = now - disconnectTimeout
   if (!room.game) {
@@ -50,7 +52,7 @@ function expireSeats(room: Room, now: number) {
 
 setInterval(() => {
   const now = Date.now()
-  for (const room of rooms.values()) expireSeats(room, now)
+  for (const room of rooms.values()) updateRoom(room, now)
 }, 1000).unref()
 
 setInterval(() => {
@@ -103,7 +105,7 @@ async function api(request: IncomingMessage, response: ServerResponse, path: str
   if (method !== (route === 'view' ? 'GET' : 'POST')) return send(405, { error: '请求方法不正确' })
 
   const now = Date.now()
-  expireSeats(room, now)
+  updateRoom(room, now)
   const { members, size, mode } = room
   let seat = members.findIndex(member => member.key === key)
   if (route === 'join' && seat < 0) {
