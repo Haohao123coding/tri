@@ -346,6 +346,10 @@ nav button + button::before {
 }
 .card[data-card="闪"] { background-position: center; }
 .card[data-card="桃"] { background-position: right; }
+.card[data-card="酒"] {
+  background-image: url(./art/wine.png);
+  background-size: 100% 100%;
+}
 .card.tactic {
   background-image: url(./art/tricks.png);
   background-size: 400% 200%;

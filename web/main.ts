@@ -26,6 +26,7 @@ const labels: Record<Card, string> = {
   杀: '选择一名相邻玩家进行攻击',
   闪: '受到攻击时抵消伤害',
   桃: '回复一点体力，或救援濒死玩家',
+  酒: '与杀一起打出造成 2 点伤害，或救援濒死玩家',
   整军: '摸 3 张牌，再从全部手牌中弃 2 张',
   合粮: '选择一名其他玩家，各摸 1 张，不能被抵消',
   围营: '相邻玩家弃 1 张牌，或让你摸 2 张',
@@ -49,10 +50,12 @@ function has(type: Action['type']) {
 }
 
 function actionFor(seat: number) {
-  const card = selectedCard()
+  const cards = [...selected].map(i => game.hand[i])
   return game.actions.find(action => {
-    if (action.type === 'attack') return card === '杀' && action.target === seat
-    return action.type === 'trick' && action.card === card && action.target === seat
+    if (action.type === 'attack') {
+      return action.target === seat && cards.includes('杀') && !!action.wine === cards.includes('酒')
+    }
+    return action.type === 'trick' && action.card === cards[0] && action.target === seat
   })
 }
 
@@ -95,17 +98,20 @@ function showPlayers() {
   }).join('')
 }
 
-function selectedCard() {
-  return game.hand[[...selected][0]]
+function rescueAction(card: Card) {
+  if (card !== '桃' && card !== '酒') return
+  return game.actions.find(a => a.type === 'rescue' && !!a.wine === (card === '酒'))
 }
 
 function playable(card: Card) {
   if (has('discard')) return true
+  if (game.phase === 'rescue') return !!rescueAction(card)
   if (card === '无懈可击') return has('counter')
   if (game.phase === 'trick') return game.actions.some(a => a.type === 'respond' && a.card === card)
   if (card === '杀') return has('attack')
   if (card === '闪') return has('dodge')
-  if (card === '桃') return has('heal') || has('rescue')
+  if (card === '桃') return has('heal')
+  if (card === '酒') return game.actions.some(a => a.type === 'attack' && a.wine)
   return game.actions.some(a => a.type === 'trick' && a.card === card)
 }
 
@@ -226,20 +232,29 @@ function showDecision() {
 
   if (game.phase === 'discard' || (game.phase === 'trick' && game.trick === '围营')) return showDiscard()
   if (game.phase === 'trick') return showTrickResponse()
-  if (game.phase === 'dodge' || game.phase === 'rescue') {
-    const dodge = game.phase === 'dodge'
-    const title = dodge ? '遭到攻击' : '濒死救援'
-    const hint = dodge ? `${current.name}对你使用了「杀」，是否打出「闪」？`
-      : target === me ? '你已濒死，是否用「桃」自救？' : `${target!.name}濒死，是否用「桃」救援？`
-    decision(title, hint)
-    button(dodge ? '承受伤害' : '放弃救援', () => send({ type: 'pass' }), true)
-    const response = game.phase
-    button(dodge ? '打出闪' : '使用桃', () => send({ type: response })).disabled = !has(response)
+  if (game.phase === 'dodge') {
+    const hint = game.attackDamage === 2 ? `${current.name}用酒和杀，将造成 2 点伤害`
+      : `${current.name}对你使用了「杀」，是否打出「闪」？`
+    decision('遭到攻击', hint)
+    button('承受伤害', () => send({ type: 'pass' }), true)
+    button('打出闪', () => send({ type: 'dodge' })).disabled = !has('dodge')
     return
   }
-  const card = selectedCard()
-  if (card === '杀') {
-    decision('选择目标', '点击高亮头像使用「杀」')
+  if (game.phase === 'rescue') {
+    const recipient = target === me ? '你已濒死' : `${target!.name}濒死`
+    decision(target === me ? '濒死自救' : '濒死救援', `${recipient}，还需回复 ${1 - target!.hp} 点体力`)
+    button('放弃救援', () => send({ type: 'pass' }), true)
+    for (const card of ['桃', '酒'] as const) {
+      const action = rescueAction(card)
+      button(`使用${card}`, () => send(action!)).disabled = !action
+    }
+    return
+  }
+  const card = game.hand[[...selected][0]]
+  if (card === '杀' || card === '酒') {
+    if (selected.size === 2) decision('酒与杀', '点击高亮头像，造成 2 点伤害')
+    else if (card === '酒') decision('酒', '再选择一张「杀」一起打出')
+    else decision('选择目标', playable('酒') ? '点击头像出杀，或加选酒增强伤害' : '点击高亮头像使用「杀」')
     button('取消选择', clearSelection, true)
   } else if (card === '桃') {
     decision('回复体力', `当前体力 ${me.hp} / ${me.maxHp}`)
@@ -272,22 +287,25 @@ function choose(index: number) {
     if (game.phase === 'play' && !selected.size) {
       const reasons: Partial<Record<Card, string>> = {
         闪: '需要响应时才可使用「闪」', 桃: '体力已满', 杀: '本回合已使用过「杀」',
+        酒: game.attacked ? '本回合已使用过「杀」' : '出牌时需与「杀」一起使用',
       }
       byId('hint').textContent = reasons[card] ?? labels[card]
     }
     return
   }
-  if (game.phase === 'dodge' || game.phase === 'rescue') {
-    send({ type: game.phase })
-    return
-  }
+  if (game.phase === 'dodge') return send({ type: 'dodge' })
+  if (game.phase === 'rescue') return send(rescueAction(card)!)
   if (card === '无懈可击' && !has('discard')) return send({ type: 'counter' })
   if (game.phase === 'trick' && game.trick !== '围营') {
     return send(game.actions.find(a => a.type === 'respond')!)
   }
   if (selected.has(index)) selected.delete(index)
   else {
-    if (game.phase === 'play' || game.trick === '围营') selected.clear()
+    if (game.phase === 'play') {
+      // 酒和杀可以任意顺序选中，同名牌只能选一张。
+      const partner = card === '酒' ? '杀' : card === '杀' ? '酒' : null
+      for (const i of selected) if (game.hand[i] !== partner) selected.delete(i)
+    } else if (game.trick === '围营') selected.clear()
     else if (selected.size >= discardCount()) return
     selected.add(index)
   }

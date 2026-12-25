@@ -4,16 +4,17 @@ export type Role = '主公' | '忠臣' | '反贼' | '内奸'
 const tricks = ['整军', '合粮', '围营', '决斗', '南蛮入侵', '万箭齐发', '无懈可击'] as const
 type Trick = typeof tricks[number]
 type PlayableTrick = Exclude<Trick, '无懈可击'>
-export type Card = '杀' | '闪' | '桃' | Trick
+export type Card = '杀' | '闪' | '桃' | '酒' | Trick
 type Winner = '主公与忠臣' | '反贼' | '内奸'
 type Phase = 'play' | 'dodge' | 'rescue' | 'discard' | 'counter' | 'trick' | 'over'
 
 export type Action =
-  | { type: 'attack', target: number }
+  | { type: 'attack', target: number, wine?: true }
+  | { type: 'rescue', wine?: true }
   | { type: 'trick', card: PlayableTrick, target?: number }
   | { type: 'respond', card: '杀' | '闪' }
   | { type: 'discard', cards: Card[] }
-  | { type: 'heal' | 'dodge' | 'rescue' | 'pass' | 'counter' | 'end' }
+  | { type: 'heal' | 'dodge' | 'pass' | 'counter' | 'end' }
 
 interface PendingTrick {
   card: PlayableTrick
@@ -42,6 +43,7 @@ export interface Game {
   turn: number
   phase: Phase
   attacked: boolean
+  attackDamage: 1 | 2
   target: number | null
   trick: PendingTrick | null
   rescuers: number[]
@@ -72,12 +74,13 @@ export function createGame(size: 5 | 8): Game {
     ...Array<Card>(54).fill('杀'),
     ...Array<Card>(18).fill('闪'),
     ...Array<Card>(8).fill('桃'),
+    ...Array<Card>(8).fill('酒'),
     ...tricks.flatMap(card => [card, card, card]),
   ]
   const game: Game = {
     players, deck: shuffle(deck), discard: [], round: 0,
     turn: players.findIndex(player => player.role === '主公'),
-    phase: 'play', attacked: false, target: null, trick: null, rescuers: [],
+    phase: 'play', attacked: false, attackDamage: 1, target: null, trick: null, rescuers: [],
     winner: null, version: 0, log: [],
   }
   for (const player of players) draw(game, player, 4)
@@ -171,7 +174,10 @@ function playChoices(game: Game, player: Player) {
   const hand = new Set(player.hand)
   if (player.hp < player.maxHp && hand.has('桃')) actions.push({ type: 'heal' })
   if (!game.attacked && hand.has('杀')) {
-    for (const target of adjacent) actions.push({ type: 'attack', target: target.seat })
+    for (const target of adjacent) {
+      actions.push({ type: 'attack', target: target.seat })
+      if (hand.has('酒')) actions.push({ type: 'attack', target: target.seat, wine: true })
+    }
   }
   for (const card of hand) {
     switch (card) {
@@ -215,8 +221,12 @@ function choices(game: Game, player: Player): Action[] {
     }
     case 'dodge':
       return player.hand.includes('闪') ? [{ type: 'dodge' }, pass] : [pass]
-    case 'rescue':
-      return player.hand.includes('桃') ? [{ type: 'rescue' }, pass] : [pass]
+    case 'rescue': {
+      const actions: Action[] = [pass]
+      if (player.hand.includes('桃')) actions.push({ type: 'rescue' })
+      if (player.hand.includes('酒')) actions.push({ type: 'rescue', wine: true })
+      return actions
+    }
     case 'over':
       return []
   }
@@ -333,6 +343,7 @@ export function expireCounters(game: Game, now: number) {
 
 function finishTarget(game: Game) {
   game.target = null
+  game.attackDamage = 1
   game.rescuers = []
   game.phase = 'play'
   if (!game.trick) return
@@ -360,8 +371,9 @@ function checkRescue(game: Game, target: Player) {
 }
 
 function damage(game: Game, target: Player) {
-  target.hp--
-  record(game, `${damageSource(game, target).name}对${target.name}造成了 1 点伤害`)
+  const amount = game.phase === 'dodge' ? game.attackDamage : 1
+  target.hp -= amount
+  record(game, `${damageSource(game, target).name}对${target.name}造成了 ${amount} 点伤害`)
   if (target.hp <= 0) {
     record(game, `${target.name}濒死，等待救援`)
     // 包括濒死者本人，询问顺序不透露谁持有桃。
@@ -397,9 +409,11 @@ function perform(game: Game, player: Player, action: Action) {
     case 'attack': {
       const target = game.players[action.target]
       discard(game, player, '杀')
+      if (action.wine) discard(game, player, '酒')
+      game.attackDamage = action.wine ? 2 : 1
       game.attacked = true
       game.target = action.target
-      record(game, `${player.name}对${target.name}使用了「杀」`)
+      record(game, `${player.name}对${target.name}使用了${action.wine ? '「酒」和' : ''}「杀」`)
       // 每次攻击都等待目标确认，避免通过响应时机暴露手牌。
       game.phase = 'dodge'
       break
@@ -426,10 +440,11 @@ function perform(game: Game, player: Player, action: Action) {
     case 'heal':
     case 'rescue': {
       const target = game.players[game.target ?? player.seat]
-      discard(game, player, '桃')
+      const card = action.type === 'rescue' && action.wine ? '酒' : '桃'
+      discard(game, player, card)
       target.hp++
       const recipient = target === player ? '自己' : target.name
-      record(game, `${player.name}用「桃」为${recipient}回复了 1 点体力`)
+      record(game, `${player.name}用「${card}」为${recipient}回复了 1 点体力`)
       if (game.phase === 'rescue') checkRescue(game, target)
       break
     }
@@ -500,6 +515,7 @@ export function view(game: Game, viewer: number) {
   return {
     viewer, version: game.version, round: game.round, turn: game.turn, actor,
     phase: game.phase, target: game.target, winner: game.winner, attacked: game.attacked,
+    attackDamage: game.phase === 'dodge' ? game.attackDamage : null,
     trick: game.trick?.card ?? null,
     targets: game.trick ? [...game.trick.targets] : [],
     counterDepth: game.trick?.depth ?? 0,
