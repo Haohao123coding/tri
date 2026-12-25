@@ -156,10 +156,11 @@ function showDecision() {
   if (game.phase === 'dodge' || game.phase === 'rescue') {
     const dodge = game.phase === 'dodge'
     const title = dodge ? '遭到攻击' : '濒死救援'
-    const hint = dodge ? `${current.name}对你使用了「杀」` : `${target!.name}濒死，是否用「桃」救援？`
+    const hint = dodge ? `${current.name}对你使用了「杀」，是否打出「闪」？` : `${target!.name}濒死，是否用「桃」救援？`
     decision(title, hint)
     button(dodge ? '承受伤害' : '放弃救援', () => send({ type: 'pass' }), true)
-    button(dodge ? '打出闪' : '使用桃', () => send({ type: dodge ? 'dodge' : 'rescue' }))
+    const response = game.phase
+    button(dodge ? '打出闪' : '使用桃', () => send({ type: response })).disabled = !has(response)
     return
   }
   if (selectedCard() === '杀') {

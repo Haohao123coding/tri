@@ -152,6 +152,7 @@ function choices(game: Game, player: Player): Action[] {
     case 'discard':
       return discardChoices(player.hand, player.hand.length - player.hp)
     case 'dodge':
+      if (!player.hand.includes('闪')) return [{ type: 'pass' }]
       return [{ type: 'dodge' }, { type: 'pass' }]
     case 'rescue':
       return [{ type: 'rescue' }, { type: 'pass' }]
@@ -233,8 +234,8 @@ function perform(game: Game, player: Player, action: Action) {
       game.attacked = true
       game.target = action.target
       record(game, `${player.name}对${target.name}使用了「杀」`)
-      if (target.hand.includes('闪')) game.phase = 'dodge'
-      else damage(game, target)
+      // 每次攻击都等待目标确认，避免通过响应时机暴露手牌。
+      game.phase = 'dodge'
       break
     }
     case 'dodge':
