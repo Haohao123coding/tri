@@ -23,13 +23,15 @@ const seatIcons = [
   '#006885', '#457718', '#783ca1', '#b72c76',
 ].map(color => 'data:image/svg+xml,' + encodeURIComponent(seal.replace('currentColor', color)))
 const labels: Record<Card, string> = {
-  杀: '选择一名相邻玩家进行攻击',
+  杀: '选择攻击范围内的一名玩家',
   闪: '受到攻击时抵消伤害',
   桃: '回复一点体力，或救援濒死玩家',
   酒: '与杀一起打出造成 2 点伤害，或救援濒死玩家',
+  赤兔: '进攻坐骑，你到其他玩家的距离减 1',
+  的卢: '防御坐骑，其他玩家到你的距离加 1',
   整军: '摸 3 张牌，再从全部手牌中弃 2 张',
   合粮: '选择一名其他玩家，各摸 1 张，不能被抵消',
-  围营: '相邻玩家弃 1 张牌，或让你摸 2 张',
+  围营: '范围内的目标弃 1 张牌，或让你摸 2 张',
   决斗: '对方先出杀，双方轮流出杀，认输者受 1 点伤害',
   南蛮入侵: '其他玩家各出 1 张杀，否则受到 1 点伤害',
   万箭齐发: '其他玩家各出 1 张闪，否则受到 1 点伤害',
@@ -59,10 +61,11 @@ function actionFor(seat: number) {
   })
 }
 
-function portrait(seat: number) {
+function portrait(seat: number, mounts: Player['mounts'] = []) {
   const index = art[seat]
   const position = `${index % 4 * 100 / 3}% ${Math.floor(index / 4) * 100}%`
-  return `<span class="portrait" style="background-position:${position}"></span>`
+  const badges = mounts.map(card => `<span data-mount="${card}" title="${labels[card]}">${card}</span>`).join('')
+  return `<span class="portrait" style="background-position:${position}">${badges ? `<span class="mounts">${badges}</span>` : ''}</span>`
 }
 
 function health(player: Player) {
@@ -78,7 +81,8 @@ function showPlayers() {
   const me = game.players[game.viewer]
   const rivals = [...game.players.slice(game.viewer + 1), ...game.players.slice(0, game.viewer)]
   byId('self').classList.toggle('out', !me.alive)
-  byId('self').innerHTML = `${portrait(me.seat)}
+  const showDistance = game.phase === 'play' && [...selected].some(i => ['杀', '围营'].includes(game.hand[i]))
+  byId('self').innerHTML = `${portrait(me.seat, me.mounts)}
     <div><span class="identity">${me.role}</span><strong>${me.name}</strong>${health(me)}</div>`
   byId('rivals').innerHTML = rivals.map(player => {
     const { seat, name, alive, handCount, role } = player
@@ -87,10 +91,12 @@ function showPlayers() {
     const state = [active && 'active', target && 'target', !alive && 'out'].filter(Boolean).join(' ')
     const status = player.left ? '已退出' : '阵亡'
     const description = `${name}，${role ?? '身份未知'}，${alive ? `体力 ${player.hp}，手牌 ${handCount} 张` : status}`
+    const details = [...player.mounts, player.distance !== null && `距离 ${player.distance}`].filter(Boolean).join('，')
     return `<button class="player ${state}" data-seat="${seat}" ${target ? '' : 'disabled'}
-        aria-label="${target ? '选择目标' : ''}${description}">
-        ${portrait(seat)}
+        aria-label="${target ? '选择目标' : ''}${description}${details ? '，' + details : ''}">
+        ${portrait(seat, player.mounts)}
         <span class="badge ${role ? 'known' : ''}">${role ?? '?'}</span>
+        ${showDistance && player.distance !== null ? `<span class="distance">距${player.distance}</span>` : ''}
         <strong>${name}</strong>
         <span class="count">${icon('cards')}${handCount}</span>
         ${health(player)}
@@ -112,7 +118,7 @@ function playable(card: Card) {
   if (card === '闪') return has('dodge')
   if (card === '桃') return has('heal')
   if (card === '酒') return game.actions.some(a => a.type === 'attack' && a.wine)
-  return game.actions.some(a => a.type === 'trick' && a.card === card)
+  return game.actions.some(a => (a.type === 'trick' || a.type === 'equip') && a.card === card)
 }
 
 function showHand() {
@@ -260,6 +266,11 @@ function showDecision() {
     decision('回复体力', `当前体力 ${me.hp} / ${me.maxHp}`)
     button('取消', clearSelection, true)
     button('使用桃', () => send({ type: 'heal' }))
+  } else if (card === '赤兔' || card === '的卢') {
+    const replacing = me.mounts.includes(card)
+    decision(card, replacing ? '已装备同名坐骑，替换后原牌弃置' : labels[card])
+    button('取消选择', clearSelection, true)
+    button(replacing ? '确认替换' : '确认装备', () => send({ type: 'equip', card }))
   } else if (card) {
     const single = game.actions.find(a => a.type === 'trick' && a.card === card && a.target === undefined)
     decision(card, labels[card])
@@ -267,7 +278,7 @@ function showDecision() {
     if (single) button('确认使用', () => send(single))
   } else {
     const last = game.log.at(-1)!.text
-    const prompt = has('attack') || has('heal') || has('trick') ? '请选择手牌' : '暂无可用手牌'
+    const prompt = game.actions.some(a => a.type !== 'end') ? '请选择手牌' : '暂无可用手牌'
     decision('你的回合', game.attacked ? last : prompt)
     button('结束出牌', () => send({ type: 'end' }))
   }
@@ -285,9 +296,11 @@ function choose(index: number) {
   const card = game.hand[index]
   if (!playable(card)) {
     if (game.phase === 'play' && !selected.size) {
+      const attackReason = game.attacked ? '本回合已使用过「杀」' : '攻击范围内没有目标'
       const reasons: Partial<Record<Card, string>> = {
-        闪: '需要响应时才可使用「闪」', 桃: '体力已满', 杀: '本回合已使用过「杀」',
-        酒: game.attacked ? '本回合已使用过「杀」' : '出牌时需与「杀」一起使用',
+        闪: '需要响应时才可使用「闪」', 桃: '体力已满', 杀: attackReason,
+        酒: game.hand.includes('杀') ? attackReason : '出牌时需与「杀」一起使用',
+        围营: '攻击范围内没有目标',
       }
       byId('hint').textContent = reasons[card] ?? labels[card]
     }

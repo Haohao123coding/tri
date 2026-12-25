@@ -4,11 +4,13 @@ export type Role = '主公' | '忠臣' | '反贼' | '内奸'
 const tricks = ['整军', '合粮', '围营', '决斗', '南蛮入侵', '万箭齐发', '无懈可击'] as const
 type Trick = typeof tricks[number]
 type PlayableTrick = Exclude<Trick, '无懈可击'>
-export type Card = '杀' | '闪' | '桃' | '酒' | Trick
+type Mount = '赤兔' | '的卢'
+export type Card = '杀' | '闪' | '桃' | '酒' | Trick | Mount
 type Winner = '主公与忠臣' | '反贼' | '内奸'
 type Phase = 'play' | 'dodge' | 'rescue' | 'discard' | 'counter' | 'trick' | 'over'
 
 export type Action =
+  | { type: 'equip', card: Mount }
   | { type: 'attack', target: number, wine?: true }
   | { type: 'rescue', wine?: true }
   | { type: 'trick', card: PlayableTrick, target?: number }
@@ -33,6 +35,7 @@ interface Player {
   alive: boolean
   left: boolean
   hand: Card[]
+  mounts: { offense?: '赤兔', defense?: '的卢' }
 }
 
 export interface Game {
@@ -68,13 +71,14 @@ export function createGame(size: 5 | 8): Game {
   const names = ['丹枫', '玄羽', '赤焰', '霜白', '青岚', '长林', '夜影', '凌霄']
   const players = shuffle(roles).map((role, seat): Player => {
     const maxHp = role === '主公' ? 5 : 4
-    return { seat, name: names[seat], role, maxHp, hp: maxHp, alive: true, left: false, hand: [] }
+    return { seat, name: names[seat], role, maxHp, hp: maxHp, alive: true, left: false, hand: [], mounts: {} }
   })
   const deck: Card[] = [
     ...Array<Card>(54).fill('杀'),
     ...Array<Card>(18).fill('闪'),
     ...Array<Card>(8).fill('桃'),
     ...Array<Card>(8).fill('酒'),
+    '赤兔', '赤兔', '的卢', '的卢',
     ...tricks.flatMap(card => [card, card, card]),
   ]
   const game: Game = {
@@ -115,10 +119,24 @@ function discard(game: Game, player: Player, card: Card) {
   game.discard.push(card)
 }
 
+function discardAll(game: Game, player: Player) {
+  game.discard.push(...player.hand.splice(0), ...Object.values(player.mounts))
+  player.mounts = {}
+}
+
 // 从当前回合玩家开始，座位编号沿逆时针增加。
 function turnOrder(game: Game, start = game.turn) {
   const { players } = game
   return [...players.slice(start), ...players.slice(0, start)].filter(player => player.alive)
+}
+
+// living 从距离的起算者开始排列。先合并双方坐骑修正，再取下限。
+function distance(living: Player[], target: Player) {
+  const steps = living.indexOf(target)
+  const base = Math.min(steps, living.length - steps)
+  const offense = living[0].mounts.offense ? 1 : 0
+  const defense = target.mounts.defense ? 1 : 0
+  return Math.max(1, base - offense + defense)
 }
 
 function beginTurn(game: Game) {
@@ -170,17 +188,22 @@ function discardChoices(hand: Card[], count: number): Action[] {
 function playChoices(game: Game, player: Player) {
   const actions: Action[] = []
   const living = turnOrder(game)
-  const adjacent = new Set([living[1], living.at(-1)!])
+  const others = living.slice(1)
+  const inRange = others.filter(target => distance(living, target) <= 1)
   const hand = new Set(player.hand)
   if (player.hp < player.maxHp && hand.has('桃')) actions.push({ type: 'heal' })
   if (!game.attacked && hand.has('杀')) {
-    for (const target of adjacent) {
+    for (const target of inRange) {
       actions.push({ type: 'attack', target: target.seat })
       if (hand.has('酒')) actions.push({ type: 'attack', target: target.seat, wine: true })
     }
   }
   for (const card of hand) {
     switch (card) {
+      case '赤兔':
+      case '的卢':
+        actions.push({ type: 'equip', card })
+        break
       case '整军':
       case '南蛮入侵':
       case '万箭齐发':
@@ -189,8 +212,7 @@ function playChoices(game: Game, player: Player) {
       case '合粮':
       case '决斗':
       case '围营':
-        for (const target of living.slice(1)) {
-          if (card === '围营' && !adjacent.has(target)) continue
+        for (const target of card === '围营' ? inRange : others) {
           actions.push({ type: 'trick', card, target: target.seat })
         }
         break
@@ -262,7 +284,7 @@ function damageSource(game: Game, victim: Player) {
 
 function eliminate(game: Game, victim: Player) {
   victim.alive = false
-  game.discard.push(...victim.hand.splice(0))
+  discardAll(game, victim)
   record(game, `${victim.name}阵亡，身份为${victim.role}`)
   if (settleWinner(game)) return
   const killer = damageSource(game, victim)
@@ -271,8 +293,8 @@ function eliminate(game: Game, victim: Player) {
     const drawn = draw(game, killer, 3)
     record(game, `${killer.name}击杀反贼，摸了 ${drawn} 张牌`)
   } else if (victim.role === '忠臣' && killer.role === '主公') {
-    game.discard.push(...killer.hand.splice(0))
-    record(game, '主公击杀忠臣，弃掉了全部手牌')
+    discardAll(game, killer)
+    record(game, '主公击杀忠臣，弃掉了全部手牌和装备')
   }
 }
 
@@ -384,6 +406,16 @@ function damage(game: Game, target: Player) {
 
 function perform(game: Game, player: Player, action: Action) {
   switch (action.type) {
+    case 'equip': {
+      const { card } = action
+      const old = card === '赤兔' ? player.mounts.offense : player.mounts.defense
+      if (old) game.discard.push(old)
+      player.hand.splice(player.hand.indexOf(card), 1)
+      if (card === '赤兔') player.mounts.offense = card
+      else player.mounts.defense = card
+      record(game, `${player.name}${old ? '替换' : '装备'}了「${card}」`)
+      break
+    }
     case 'counter': {
       const trick = game.trick!
       const against = trick.depth ? '无懈可击' : trick.card
@@ -475,7 +507,7 @@ export function leaveGame(game: Game, seats: number[], reason: '主动退出' | 
   for (const player of leaving) {
     player.left = true
     player.alive = false
-    game.discard.push(...player.hand.splice(0))
+    discardAll(game, player)
     record(game, `${player.name}${reason}，身份为${player.role}`)
   }
   game.version++
@@ -511,6 +543,7 @@ export function submit(game: Game, seat: number, input: unknown) {
 
 export function view(game: Game, viewer: number) {
   const actor = actorSeat(game)
+  const living = turnOrder(game, viewer)
   const actions = actor === viewer ? choices(game, game.players[viewer]) : []
   return {
     viewer, version: game.version, round: game.round, turn: game.turn, actor,
@@ -521,8 +554,10 @@ export function view(game: Game, viewer: number) {
     counterDepth: game.trick?.depth ?? 0,
     counterMs: game.phase === 'counter' ? Math.max(0, game.trick!.deadline - Date.now()) : 0,
     deckCount: game.deck.length, discardCount: game.discard.length,
-    players: game.players.map(({ seat, name, role, alive, left, hp, maxHp, hand }) => ({
+    players: game.players.map(({ seat, name, role, alive, left, hp, maxHp, hand, mounts }) => ({
       seat, name, alive, left, hp, maxHp, handCount: hand.length,
+      mounts: Object.values(mounts),
+      distance: alive && game.players[viewer].alive && seat !== viewer ? distance(living, game.players[seat]) : null,
       role: seat === viewer || role === '主公' || !alive || game.winner ? role : null,
     })),
     hand: [...game.players[viewer].hand], actions, log: game.log,
