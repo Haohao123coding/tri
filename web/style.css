@@ -161,6 +161,22 @@ nav button + button::before {
   clip-path: polygon(0 50%, 45% 50%, 45% 0, 100% 0, 100% 50%, 58% 50%, 58% 100%, 0 100%);
 }
 #round::after { transform: scaleX(-1); }
+#roll {
+  position: absolute;
+  top: 2%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  pointer-events: none;
+  font-size: clamp(14px, 1.55cqw, 26px);
+  color: var(--paper);
+  background: var(--jade);
+  border: 3px double #e6be71;
+  border-radius: .55em;
+  padding: .35em .7em;
+  white-space: nowrap;
+}
+#roll b { color: #ffda90; margin: 0 .3em; }
 
 .player, #self {
   --diameter: min(11cqw, 17cqh);
@@ -222,6 +238,24 @@ nav button + button::before {
   color: var(--paper);
 }
 .mounts [data-mount="赤兔"] { background: var(--red); }
+.judgments {
+  position: absolute;
+  right: -9%;
+  top: 25%;
+  display: grid;
+  gap: 1px;
+  font-size: clamp(11px, min(.7em, var(--diameter) * .18), 22px);
+}
+.judgments span {
+  color: var(--paper);
+  background: #982818;
+  border: 1px solid #edc477;
+  border-radius: .25em;
+  padding: .09em .17em;
+  text-shadow: none;
+  line-height: 1.1;
+}
+.judgments [data-delay="闪电"] { background: #253f70; }
 .distance {
   position: absolute;
   right: -5%;
@@ -456,6 +490,11 @@ nav button + button::before {
 }
 .tactic[data-card="卸甲"] { background-position: center; }
 .tactic[data-card="驰援"] { background-position: right; }
+.tactic:is([data-card="乐不思蜀"], [data-card="闪电"]) {
+  background-image: url(./art/delayed.png);
+  background-size: 200% 100%;
+}
+.tactic[data-card="闪电"] { background-position: right; }
 .tactic[data-card="无懈可击"] {
   background-image: url(./art/stone-lion.png);
   background-size: 100% 100%;
@@ -604,6 +643,7 @@ dialog p + p { margin-top: .4em; }
   header { font-size: clamp(15px, 3cqw, 22px); padding: 1.5cqh 3cqw; }
   h1 { width: 22cqw; }
   #round { top: 8.9cqh; }
+  #roll { top: 8cqh; }
   .brand, nav { gap: .6em; }
   #size { padding-left: .5em; }
   nav button + button::before { display: none; }

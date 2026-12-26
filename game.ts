@@ -2,14 +2,18 @@ import { isDeepStrictEqual } from 'node:util'
 import { isArmor, isWeapon, weaponRange, type Armor, type Equipment, type Mount, type Weapon } from './equipment.ts'
 
 export type Role = '主公' | '忠臣' | '反贼' | '内奸'
-const tricks = ['整军', '合粮', '围营', '决斗', '南蛮入侵', '万箭齐发', '无懈可击', '顺手牵羊', '卸甲', '驰援'] as const
+const delayed = ['乐不思蜀', '闪电'] as const
+type Delayed = typeof delayed[number]
+const suits = ['红桃', '方块', '梅花', '黑桃'] as const
+const tricks = ['整军', '合粮', '围营', '决斗', '南蛮入侵', '万箭齐发', '无懈可击', '顺手牵羊', '卸甲', '驰援', ...delayed] as const
 type Trick = typeof tricks[number]
 type PlayableTrick = Exclude<Trick, '无懈可击'>
 export type Card = '杀' | '闪' | '桃' | '酒' | Trick | Equipment
 type Winner = '主公与忠臣' | '反贼' | '内奸'
-type Phase = 'setup' | 'play' | 'dodge' | 'armor' | 'bow' | 'rescue' | 'discard' | 'counter' | 'trick' | 'over'
+type Phase = 'setup' | 'judge' | 'play' | 'dodge' | 'armor' | 'bow' | 'rescue' | 'discard' | 'counter' | 'trick' | 'over'
 
 export type Action =
+  | { type: 'roll' }
   | { type: 'equip', card: Equipment }
   | { type: 'dismount', card: Mount }
   | { type: 'mirror' }
@@ -39,6 +43,7 @@ interface Player {
   alive: boolean
   left: boolean
   hand: Card[]
+  judgments: { card: Delayed, source: number }[]
   weapon: Weapon | null
   armor: Armor | null
   mounts: { offense?: '赤兔', defense?: '的卢' }
@@ -52,7 +57,10 @@ export interface Game {
   turn: number
   phase: Phase
   attacked: boolean
-  attackDamage: 1 | 2
+  attackDamage: 1 | 2 | 3
+  skipPlay: boolean
+  lightningSource: number | null
+  lastRoll: { version: number, seat: number, card: Delayed, suit: typeof suits[number], result: string } | null
   attackWeapon: Weapon | null
   target: number | null
   trick: PendingTrick | null
@@ -82,7 +90,7 @@ export function createGame(size: 5 | 8, mode: 'local' | 'online' = 'local'): Gam
     const maxHp = role === '主公' ? 5 : 4
     return {
       seat, name: names[seat], role, maxHp, hp: maxHp, alive: true, left: false,
-      hand: [], weapon: null, armor: null, mounts: {},
+      hand: [], judgments: [], weapon: null, armor: null, mounts: {},
     }
   })
   const deck: Card[] = [
@@ -99,6 +107,7 @@ export function createGame(size: 5 | 8, mode: 'local' | 'online' = 'local'): Gam
     players, deck: shuffle(deck), discard: [], round: 0,
     turn: players.findIndex(player => player.role === '主公'),
     phase: 'setup', attacked: false, attackDamage: 1, attackWeapon: null, target: null, trick: null, rescuers: [],
+    skipPlay: false, lightningSource: null, lastRoll: null,
     winner: null, version: 0, log: [],
   }
   for (const player of players) draw(game, player, 4)
@@ -165,6 +174,8 @@ function equip(game: Game, player: Player, card: Equipment) {
 }
 
 function discardAll(game: Game, player: Player) {
+  // 主公误杀忠臣的惩罚只涉及手牌和装备。
+  if (!player.alive) game.discard.push(...player.judgments.splice(0).map(item => item.card))
   game.discard.push(...player.hand.splice(0), ...Object.values(player.mounts))
   player.mounts = {}
   if (player.weapon) game.discard.push(player.weapon)
@@ -190,10 +201,55 @@ function distance(living: Player[], target: Player) {
 function beginTurn(game: Game) {
   const player = game.players[game.turn]
   if (player.role === '主公') game.round++
-  game.phase = 'play'
   game.attacked = false
+  game.skipPlay = false
+  continueTurn(game)
+}
+
+function continueTurn(game: Game) {
+  const player = game.players[game.turn]
+  if (player.judgments.length) {
+    game.phase = 'judge'
+    return
+  }
+  game.phase = 'play'
   const drawn = draw(game, player, 2)
   record(game, `${player.name}的回合，摸了 ${drawn} 张牌`)
+  if (game.skipPlay) {
+    record(game, `${player.name}受「乐不思蜀」影响，跳过出牌阶段`)
+    if (player.hand.length > player.hp) game.phase = 'discard'
+    else nextTurn(game)
+  }
+}
+
+function rollJudgment(game: Game, player: Player) {
+  const item = player.judgments.shift()!
+  const { card, source } = item
+  const suit = suits[Math.floor(Math.random() * suits.length)]
+  const hit = card === '闪电' && suit === '梅花'
+  let result: string
+  if (card === '乐不思蜀') {
+    if (suit !== '红桃') game.skipPlay = true
+    result = suit === '红桃' ? '未生效' : '跳过出牌'
+    game.discard.push(card)
+  } else if (hit) {
+    result = '命中'
+    game.discard.push(card)
+  } else {
+    const next = turnOrder(game)[1]
+    next.judgments.push(item)
+    result = `传给${next.name}`
+  }
+  game.lastRoll = { version: game.version + 1, seat: player.seat, card, suit, result }
+  record(game, `${player.name}的「${card}」判定为${suit}，${result}`)
+  if (hit) {
+    game.lightningSource = source
+    game.attackDamage = 3
+    game.target = player.seat
+    damage(game, player)
+  } else {
+    continueTurn(game)
+  }
 }
 
 function nextTurn(game: Game) {
@@ -292,6 +348,11 @@ function playChoices(game: Game, player: Player): Action[] {
           }
         }
         break
+      case '闪电':
+        actions.push({ type: 'trick', card, target: player.seat })
+        for (const target of others) actions.push({ type: 'trick', card, target: target.seat })
+        break
+      case '乐不思蜀':
       case '顺手牵羊':
       case '驰援':
       case '合粮':
@@ -312,6 +373,8 @@ function playChoices(game: Game, player: Player): Action[] {
 function choices(game: Game, player: Player): Action[] {
   const pass: Action = { type: 'pass' }
   switch (game.phase) {
+    case 'judge':
+      return [{ type: 'roll' }]
     case 'setup':
     case 'play':
       return playChoices(game, player)
@@ -375,6 +438,7 @@ function settleWinner(game: Game) {
 }
 
 function damageSource(game: Game, victim: Player) {
+  if (game.lightningSource !== null) return game.players[game.lightningSource]
   if (game.trick?.card === '决斗' && victim.seat === game.turn) {
     return game.players[game.trick.targets[0]]
   }
@@ -397,9 +461,12 @@ function eliminate(game: Game, victim: Player) {
   }
 }
 
-function finishTrick(game: Game) {
+function finishTrick(game: Game, placeOn?: Player) {
   const trick = game.trick!
-  game.discard.push(trick.card)
+  if (placeOn && (trick.card === '乐不思蜀' || trick.card === '闪电')) {
+    placeOn.judgments.push({ card: trick.card, source: game.turn })
+    record(game, `「${trick.card}」进入${placeOn.name}的判定区`)
+  } else game.discard.push(trick.card)
   for (let i = 0; i < trick.counters; i++) game.discard.push('无懈可击')
   game.trick = null
   game.target = null
@@ -442,7 +509,8 @@ function startTrick(game: Game, user: Player, action: Extract<Action, { type: 't
       break
     default:
       game.target = targets[0]
-      if (card === '决斗' || card === '顺手牵羊') askCounter(game)
+      if (card === '闪电' && target === user.seat) finishTrick(game, user)
+      else if (card === '决斗' || card === '顺手牵羊' || card === '乐不思蜀' || card === '闪电') askCounter(game)
       else game.phase = 'trick'
   }
 }
@@ -460,6 +528,7 @@ function resolveCounters(game: Game) {
     finishTarget(game)
   } else {
     if (depth) record(game, `「${card}」对${target.name}继续生效`)
+    if (card === '乐不思蜀' || card === '闪电') return finishTrick(game, target)
     if (card === '顺手牵羊') {
       const user = game.players[game.turn]
       // 反制过程中目标可能已打出最后一张手牌。
@@ -489,6 +558,12 @@ function finishTarget(game: Game) {
   game.attackWeapon = null
   game.rescuers = []
   game.phase = 'play'
+  // 闪电的防具、濒死和救援都结束后，继续剩余判定，再摸牌。
+  if (game.lightningSource !== null) {
+    game.lightningSource = null
+    if (game.players[game.turn].alive) continueTurn(game)
+    return
+  }
   if (!game.trick) return
   game.trick.targets.shift()
   if (!game.players[game.turn].alive || !game.trick.targets.length) {
@@ -563,6 +638,9 @@ function finishResponse(game: Game, player: Player) {
 
 function perform(game: Game, player: Player, action: Action) {
   switch (action.type) {
+    case 'roll':
+      rollJudgment(game, player)
+      break
     case 'equip':
       equip(game, player, action.card)
       break
@@ -659,7 +737,7 @@ function perform(game: Game, player: Player, action: Action) {
 
 // 攻击者退出时，先让其他玩家完成正在进行的响应或救援。
 function skipDepartedTurn(game: Game) {
-  if (!game.players[game.turn].alive && (game.phase === 'setup' || game.phase === 'play' || game.phase === 'discard')) {
+  if (!game.players[game.turn].alive && (game.phase === 'setup' || game.phase === 'judge' || game.phase === 'play' || game.phase === 'discard')) {
     nextTurn(game)
   }
 }
@@ -716,6 +794,7 @@ export function view(game: Game, viewer: number) {
     viewer, version: game.version, round: game.round, turn: game.turn, actor,
     setupPending: game.setupVersions ? [...game.setupVersions.keys()] : [],
     phase: game.phase, target: game.target, winner: game.winner, attacked: game.attacked,
+    lastRoll: game.lastRoll, skipPlay: game.skipPlay,
     attackDamage: game.phase === 'dodge' || game.phase === 'armor' ? game.attackDamage : null,
     attackWeapon: game.attackWeapon,
     trick: game.trick?.card ?? null,
@@ -724,7 +803,8 @@ export function view(game: Game, viewer: number) {
     counterDepth: game.trick?.depth ?? 0,
     counterMs: game.phase === 'counter' ? Math.max(0, game.trick!.deadline - Date.now()) : 0,
     deckCount: game.deck.length, discardCount: game.discard.length,
-    players: game.players.map(({ seat, name, role, alive, left, hp, maxHp, hand, mounts, weapon, armor }) => ({
+    players: game.players.map(({ seat, name, role, alive, left, hp, maxHp, hand, mounts, weapon, armor, judgments }) => ({
+      judgments,
       seat, name, alive, left, hp, maxHp, handCount: hand.length,
       mounts: Object.values(mounts), weapon, armor, range: attackRange(game.players[seat]),
       distance: alive && game.players[viewer].alive && seat !== viewer ? distance(living, game.players[seat]) : null,

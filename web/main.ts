@@ -44,6 +44,8 @@ const labels: Record<Card, string> = {
   顺手牵羊: '选择一名其他玩家，随机获得其 1 张手牌',
   卸甲: '点击对方头像，再指定一件装备',
   驰援: '令其他受伤玩家回复 1 点体力，你摸 1 张牌',
+  乐不思蜀: '选择其他玩家，非红桃时跳过出牌阶段',
+  闪电: '选择任意玩家，梅花造成 3 点伤害，否则传递',
   决斗: '对方先出杀，双方轮流出杀，认输者受 1 点伤害',
   南蛮入侵: '其他玩家各出 1 张杀，否则受到 1 点伤害',
   万箭齐发: '其他玩家各出 1 张闪，否则受到 1 点伤害',
@@ -88,11 +90,19 @@ function spearAction(target?: number) {
     a.cards.toSorted().every((card, i) => card === cards[i]))
 }
 
-function portrait(seat: number, mounts: Player['mounts'] = []) {
+function portrait(seat: number, mounts: Player['mounts'] = [], judgments: Player['judgments'] = []) {
   const index = art[seat]
   const position = `${index % 4 * 100 / 3}% ${Math.floor(index / 4) * 100}%`
   const badges = mounts.map(card => `<span data-mount="${card}" title="${labels[card]}">${card}</span>`).join('')
-  return `<span class="portrait" style="background-position:${position}">${badges ? `<span class="mounts">${badges}</span>` : ''}</span>`
+  const marks = [...new Set(judgments.map(item => item.card))].map(card => {
+    const names = judgments.filter(item => item.card === card).map(item => game.players[item.source].name)
+    const title = `${card} · 来自${names.join('、')}`
+    return `<span title="${title}" aria-label="${title}" data-delay="${card}">${card === '闪电' ? '电' : '乐'}${names.length > 1 ? names.length : ''}</span>`
+  }).join('')
+  return `<span class="portrait" style="background-position:${position}">
+    ${badges ? `<span class="mounts">${badges}</span>` : ''}
+    ${marks ? `<span class="judgments">${marks}</span>` : ''}
+  </span>`
 }
 
 function health(player: Player) {
@@ -119,7 +129,7 @@ function showPlayers() {
   const rivals = [...game.players.slice(game.viewer + 1), ...game.players.slice(0, game.viewer)]
   byId('self').classList.toggle('out', !me.alive)
   const showDistance = game.phase === 'play' && (usingSpear || [...selected].some(i => ['杀', '围营'].includes(game.hand[i])))
-  byId('self').innerHTML = `${portrait(me.seat, me.mounts)}
+  byId('self').innerHTML = `${portrait(me.seat, me.mounts, me.judgments)}
     <div><span class="identity">${me.role}</span><strong>${me.name}</strong>${gear(me)}${health(me)}</div>`
   byId('rivals').innerHTML = rivals.map(player => {
     const { seat, name, alive, handCount, role } = player
@@ -128,10 +138,10 @@ function showPlayers() {
     const state = [active && 'active', target && 'target', !alive && 'out'].filter(Boolean).join(' ')
     const status = player.left ? '已退出' : '阵亡'
     const description = `${name}，${role ?? '身份未知'}，${alive ? `体力 ${player.hp}，手牌 ${handCount} 张` : status}`
-    const details = [player.weapon, player.armor, ...player.mounts, player.distance !== null && `距离 ${player.distance}`].filter(Boolean).join('，')
+    const details = [player.weapon, player.armor, ...player.mounts, ...player.judgments.map(j => j.card), player.distance !== null && `距离 ${player.distance}`].filter(Boolean).join('，')
     return `<button class="player ${state}" data-seat="${seat}" ${target ? '' : 'disabled'}
         aria-label="${target ? '选择目标' : ''}${description}${details ? '，' + details : ''}">
-        ${portrait(seat, player.mounts)}
+        ${portrait(seat, player.mounts, player.judgments)}
         <span class="badge ${role ? 'known' : ''}">${role ?? '?'}</span>
         ${showDistance && player.distance !== null ? `<span class="distance">距${player.distance}</span>` : ''}
         <span class="player-info"><strong>${name}</strong><span class="count">${icon('cards')}${handCount}</span></span>
@@ -258,7 +268,7 @@ function showDiscard() {
     decision('卸甲', `「${game.equipment}」${hint}`)
     button('弃置装备', () => send({ type: 'pass' }), true)
   } else {
-    decision(game.trick ?? '弃牌阶段', `需弃 ${count} 张，已选 ${selected.size} 张`)
+    decision(game.trick ?? '弃牌阶段', `${game.skipPlay ? '跳过出牌，' : ''}需弃 ${count} 张，已选 ${selected.size} 张`)
   }
   button(game.trick === '卸甲' ? '弃两张手牌' : '确认弃牌', () => send(match!)).disabled = !match
   if (game.phase === 'trick' && !game.counterDepth) counterButton()
@@ -298,6 +308,14 @@ function showDecision() {
     return
   }
   if (game.phase === 'counter') return showCounter()
+  if (game.phase === 'judge') {
+    const { card, source } = current.judgments[0]
+    if (current !== me) return decision(card, `等待${current.name}掷骰判定`)
+    const effect = card === '闪电' ? '♣ 梅花受 3 点伤害' : '非 ♥ 红桃跳过出牌'
+    decision(card, `来自${game.players[source].name} · ${effect}`)
+    button('掷骰判定', () => send({ type: 'roll' }))
+    return
+  }
   if (game.phase === 'setup' && !selected.size) {
     if (game.actor !== game.viewer) return decision('开局装备', `等待其余 ${game.setupPending.length} 人完成装备`)
     decision('开局装备', has('equip') ? '可装备多张，也可直接完成' : '没有可用装备，点击完成')
@@ -378,6 +396,10 @@ function showDecision() {
     decision(card, labels[card])
     button('取消选择', clearSelection, true)
     if (single) button('确认使用', () => send(single))
+    if (card === '闪电') {
+      const self = actionFor(game.viewer)
+      if (self) button('对自己使用', () => send(self))
+    }
   } else {
     const last = game.log.at(-1)!
     const prompt = game.actions.some(a => a.type !== 'end') ? '请选择手牌' : '暂无可用手牌'
@@ -464,7 +486,8 @@ function render(keepSelection = false) {
   const role = game.players[game.viewer].role!
   byId('goal').textContent = `你的身份是${role}，目标是${goals[role]}。`
   byId('loadout').innerHTML = game.players.flatMap(player => {
-    const items = [player.weapon, player.armor, ...player.mounts].filter(Boolean)
+    const delays = player.judgments.map(j => `${j.card}（来自${game.players[j.source].name}）`)
+    const items = [player.weapon, player.armor, ...player.mounts, ...delays].filter(Boolean)
     return items.length ? [`<b>${player.name}</b>　${items.join('、')}`] : []
   }).join('<br>')
   if (keepSelection) refreshCards()
@@ -515,6 +538,16 @@ function showCountdown(milliseconds: number) {
   tick()
 }
 
+let rollTimer: number | undefined
+function showRoll(roll: NonNullable<GameView['lastRoll']>) {
+  const banner = byId('roll')
+  const suit = { 红桃: '♥', 方块: '♦', 梅花: '♣', 黑桃: '♠' }[roll.suit]
+  banner.innerHTML = `${game.players[roll.seat].name} · ${roll.card} <b>${suit} ${roll.suit}</b> ${roll.result}`
+  banner.hidden = false
+  window.clearTimeout(rollTimer)
+  rollTimer = window.setTimeout(() => { banner.hidden = true }, 4000)
+}
+
 function showState(state: Lobby | Table) {
   dialog('disarm').close()
   byId('leave').hidden = state.mode !== 'online' ||
@@ -527,12 +560,14 @@ function showState(state: Lobby | Table) {
   if (game?.viewer !== state.viewer) favicon.href = seatIcons[state.viewer]
   const keepSelection = !switching && state.setupPending.includes(state.viewer) &&
     game.phase === 'setup' && game.hand.length === state.hand.length
+  const rolled = state.lastRoll && state.lastRoll.version > (game?.version ?? state.version - 1)
   game = state
+  if (rolled) showRoll(state.lastRoll!)
   showCountdown(game.counterMs)
   if (switching && game.mode === 'local' && !game.winner) {
     conceal()
     const player = game.players[game.viewer]
-    const prompt = game.phase === 'setup' ? '装备' : game.phase === 'play' ? '出牌' : '响应'
+    const prompt = game.phase === 'setup' ? '装备' : game.phase === 'judge' ? '判定' : game.phase === 'play' ? '出牌' : '响应'
     decision(`轮到${player.name}`, `请交给 ${player.seat + 1} 号位${prompt}`)
     button('查看手牌', () => render())
   } else {
