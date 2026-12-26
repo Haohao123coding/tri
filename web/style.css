@@ -135,6 +135,7 @@ h1 {
 #size { border-left: 1px solid #59391f; padding-left: 1em; }
 nav { gap: .9em; }
 nav button { gap: .35em; padding-block: .3em; }
+#chat-open[hidden] { display: none; }
 nav button:hover, form button:hover { color: var(--red); }
 nav button + button::before {
   content: "";
@@ -507,8 +508,8 @@ dialog {
   max-height: 80dvh;
 }
 dialog::backdrop { background: #162c2a70; backdrop-filter: blur(4px); }
-dialog form { position: sticky; top: 0; float: right; }
-dialog form button { width: 34px; line-height: 34px; font-size: 26px; background: var(--paper); border-radius: 50%; }
+dialog form[method="dialog"] { position: sticky; top: 0; float: right; }
+dialog form[method="dialog"] button { width: 34px; line-height: 34px; font-size: 26px; background: var(--paper); border-radius: 50%; }
 dialog h2, dialog h3 { font-family: KaiTi, STKaiti, serif; }
 dialog h2 { font-size: 30px; margin-bottom: .4em; }
 dialog h3 { color: var(--red); font-size: 21px; margin: .8em 0 .1em; }
@@ -528,6 +529,70 @@ dialog p + p { margin-top: .4em; }
 #log { list-style: none; margin: 0; padding: 0; font-size: 15px; }
 #log li { display: flex; gap: .8em; padding: .5em 0; border-top: 1px solid #99691a40; }
 #log span { white-space: nowrap; color: #865a16; }
+
+#chat-feed {
+  position: absolute;
+  bottom: 11%;
+  right: 1.5%;
+  width: 18%;
+  margin: 0;
+  padding: .45em .6em;
+  border-left: 2px solid #b58643;
+  border-radius: 3px 9px 9px 3px;
+  background: #fff6e6de;
+  box-shadow: 0 2px 10px #62421818;
+  list-style: none;
+  font: 14px/1.5 system-ui, sans-serif;
+  font-size: clamp(12px, min(1.18cqw, 2cqh), 18px);
+  cursor: pointer;
+}
+#chat-feed:empty { display: none; }
+#chat-feed li { overflow-wrap: anywhere; }
+#chat-feed strong { color: var(--jade); margin-right: .45em; }
+#chat-feed .private strong { color: var(--red); }
+#table:not(:has(#chat[open])) #chat-feed li {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+#table:not(:has(#chat[open])) #chat-feed li:nth-last-child(n+5) { display: none; }
+#table:has(#chat-feed:not(:empty)) #piles { bottom: 5%; }
+#table:has(#chat[open]) #piles { bottom: 1%; }
+#table:has(#chat[open]) #chat-feed {
+  bottom: calc(5% + 48px);
+  max-height: 25%;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  cursor: auto;
+}
+#chat {
+  position: absolute;
+  inset: auto 1.5% 5% auto;
+  z-index: 5;
+  margin: 0;
+  width: max(18%, 240px);
+  padding: 0;
+  border: none;
+  background: transparent;
+  overflow: visible;
+}
+#message {
+  display: block;
+  width: 100%;
+  height: 40px;
+  padding: 0 .75em;
+  color: var(--ink);
+  font: 16px system-ui, sans-serif;
+  border-radius: 7px;
+  background: #fff6e6b8;
+  backdrop-filter: blur(5px);
+  border: 1px solid #99691a99;
+  box-shadow: 0 2px 8px #6242181a;
+  outline: none;
+}
+#message:focus { border-color: #175953; }
+#message::placeholder { color: #645038; }
 
 @container (aspect-ratio < 5/4) or (width < 800px) {
   header { font-size: clamp(15px, 3cqw, 22px); padding: 1.5cqh 3cqw; }
@@ -561,6 +626,18 @@ dialog p + p { margin-top: .4em; }
   #self strong { display: block; font-size: .82em; }
   #self .health { margin-top: .4em; }
   #piles { bottom: 6.5%; right: 5%; font-size: clamp(15px, 3.5cqw, 22px); }
+  #table:has(#chat-feed:not(:empty)) #piles { bottom: 1.25%; right: 3%; }
+  #chat-feed {
+    bottom: calc(1.5% + 1.6em);
+    right: 3%;
+    width: 54%;
+    padding: .2em .45em;
+    font-size: clamp(12px, 1.7cqh, 16px);
+  }
+  #chat { width: 54%; right: 3%; }
+  #table:has(#chat[open]) #chat-feed { max-height: 10%; }
+  #table:not(:has(#chat[open])) #chat-feed li { display: block; text-overflow: ellipsis; white-space: nowrap; }
+  #table:not(:has(#chat[open])) #chat-feed li:nth-last-child(n+3) { display: none; }
 }
 @container (width < 540px) {
   [data-size="8"] .player:has(.gear) .player-info { font-size: .82em; }
@@ -583,6 +660,10 @@ dialog p + p { margin-top: .4em; }
   #piles { gap: .55em; }
   #piles svg { width: 1.2em; }
   dialog { padding: 18px; }
+}
+@container (width < 380px) {
+  [data-screen="playing"] #size { display: none; }
+  nav { gap: 2.5cqw; }
 }
 @media (aspect-ratio < 4/5) {
   #table { background-image: url(./art/portrait.png); }

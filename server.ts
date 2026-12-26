@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { extname } from 'node:path'
 import { networkInterfaces } from 'node:os'
 import type { ViteDevServer } from 'vite'
+import { postMessage, type ChatMessage } from './chat.ts'
 import { actorSeat, createGame, expireCounters, leaveGame, submit, view, type Game } from './game.ts'
 
 const lan = process.argv.includes('--lan') && !process.argv.includes('--dev')
@@ -30,6 +31,7 @@ interface Room {
   size: 5 | 8
   members: { key: string, lastSeen: number }[]
   game: Game | null
+  inboxes: ChatMessage[][]
   lastUse: number
 }
 
@@ -72,7 +74,7 @@ async function api(request: IncomingMessage, response: ServerResponse, path: str
   if (method === 'GET' && path === '/api/health') return send(200, { ok: true })
   const key = request.headers.authorization?.match(/^Bearer ([a-f0-9]{32})$/)?.[1]
   if (!key) return send(401, { error: '缺少席位凭证' })
-  let body: { size?: unknown, mode?: unknown, version?: unknown, action?: unknown } = {}
+  let body: { size?: unknown, mode?: unknown, version?: unknown, action?: unknown, text?: unknown, viewer?: unknown } = {}
   if (method === 'POST') {
     let text = ''
     request.setEncoding('utf8')
@@ -94,10 +96,11 @@ async function api(request: IncomingMessage, response: ServerResponse, path: str
     const id = crypto.randomUUID()
     const game = mode === 'local' ? createGame(size) : null
     const now = Date.now()
-    rooms.set(id, { mode, size, members: [{ key, lastSeen: now }], game, lastUse: now })
+    const inboxes = Array.from({ length: size }, () => [])
+    rooms.set(id, { mode, size, members: [{ key, lastSeen: now }], game, inboxes, lastUse: now })
     return send(201, { id })
   }
-  const match = path.match(/^\/api\/games\/([^/]+)\/(view|actions|join|leave)$/)
+  const match = path.match(/^\/api\/games\/([^/]+)\/(view|actions|join|leave|chat)$/)
   if (!match) return send(404, { error: '接口不存在' })
   const [, id, route] = match
   const room = rooms.get(id)
@@ -112,14 +115,14 @@ async function api(request: IncomingMessage, response: ServerResponse, path: str
     if (mode === 'local') return send(403, { error: '同机对局仅可在原设备操作' })
     if (room.game) return send(409, { error: '房间已满' })
     seat = members.push({ key, lastSeen: now }) - 1
-    if (members.length === size) room.game = createGame(size)
+    if (members.length === size) room.game = createGame(size, mode)
   }
   if (seat < 0) return send(403, { error: '请先加入房间' })
   room.lastUse = now
   members[seat].lastSeen = now
   const { game } = room
   if (!game) {
-    if (route === 'actions') return send(409, { error: '正在等待其他玩家' })
+    if (route === 'actions' || route === 'chat') return send(409, { error: '正在等待其他玩家' })
     if (route === 'leave') {
       members.splice(seat, 1)
       return send(200, { left: true })
@@ -128,14 +131,31 @@ async function api(request: IncomingMessage, response: ServerResponse, path: str
   }
 
   const viewer = () => mode === 'local' ? actorSeat(game) ?? game.turn : seat
+  if (route === 'chat') {
+    const from = viewer()
+    if (game.players[from].left) return send(403, { error: '你已退出本局' })
+    if (mode === 'local' && (game.winner || from !== body.viewer || game.version !== body.version)) {
+      return send(409, { error: '牌局已更新，请确认当前席位' })
+    }
+    const error = postMessage(game, room.inboxes, from, body.text)
+    if (error) return send(400, { error })
+    return send(200, { messages: room.inboxes[from] })
+  }
   if (route === 'leave') {
     if (mode === 'local') return send(400, { error: '仅联机玩家可退出席位' })
     leaveGame(game, [seat], '主动退出')
   } else if (route === 'actions') {
-    if (body.version !== game.version) return send(409, { error: '牌局已更新' })
+    // 开局装备互不影响，其他席位的操作不会使本人的请求过期。
+    const minimum = game.setupVersions?.get(seat) ?? game.version
+    if (typeof body.version !== 'number' || !Number.isInteger(body.version) ||
+        body.version < minimum || body.version > game.version) return send(409, { error: '牌局已更新' })
     if (!submit(game, viewer(), body.action)) return send(400, { error: '当前无法执行此操作' })
   }
-  send(200, { id, mode, ...view(game, viewer()) })
+  const current = viewer()
+  const inbox = room.inboxes[current]
+  const unchanged = mode === 'online' && request.headers['x-chat-id'] === String(inbox.at(-1)?.id ?? 0)
+  const messages = unchanged || game.players[current].left || (mode === 'local' && game.winner) ? undefined : inbox
+  send(200, { id, mode, ...view(game, current), messages })
 }
 
 server.on('request', (request, response) => {

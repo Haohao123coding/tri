@@ -58,6 +58,8 @@ export interface Game {
   rescuers: number[]
   winner: Winner | null
   version: number
+  // 联机开局时，记录每个未完成席位上次操作后的版本号。
+  setupVersions?: Map<number, number>
   log: { round: number, text: string }[]
 }
 
@@ -71,7 +73,7 @@ function shuffle<T>(items: T[]) {
   return items
 }
 
-export function createGame(size: 5 | 8): Game {
+export function createGame(size: 5 | 8, mode: 'local' | 'online' = 'local'): Game {
   const roles: Role[] = ['主公', '忠臣', '反贼', '反贼', '内奸']
   if (size === 8) roles.push('忠臣', '反贼', '反贼')
   const names = ['丹枫', '玄羽', '赤焰', '霜白', '青岚', '长林', '夜影', '凌霄']
@@ -99,7 +101,8 @@ export function createGame(size: 5 | 8): Game {
     winner: null, version: 0, log: [],
   }
   for (const player of players) draw(game, player, 4)
-  record(game, '每人获得 4 张起手牌，从主公开始依次装备')
+  if (mode === 'online') game.setupVersions = new Map(players.map(p => [p.seat, 0]))
+  record(game, mode === 'online' ? '每人获得 4 张起手牌，所有人同时装备' : '每人获得 4 张起手牌，从主公开始依次装备')
   return game
 }
 
@@ -200,8 +203,17 @@ function nextTurn(game: Game) {
   beginTurn(game)
 }
 
-export function actorSeat(game: Game) {
+function finishSetup(game: Game, seats: number[]) {
+  for (const seat of seats) game.setupVersions!.delete(seat)
+  if (!game.setupVersions!.size) {
+    delete game.setupVersions
+    beginTurn(game)
+  }
+}
+
+export function actorSeat(game: Game, viewer?: number) {
   if (game.phase === 'over') return null
+  if (game.setupVersions) return viewer !== undefined && game.setupVersions.has(viewer) ? viewer : null
   if (game.phase === 'counter') return game.trick!.depth % 2 ? game.turn : game.target
   if (game.phase === 'dodge' || game.phase === 'trick' || game.phase === 'armor') return game.target
   if (game.phase === 'rescue') return game.rescuers[0]
@@ -592,7 +604,8 @@ function perform(game: Game, player: Player, action: Action) {
       break
     }
     case 'end':
-      if (game.phase === 'play' && player.hand.length > player.hp) game.phase = 'discard'
+      if (game.setupVersions) finishSetup(game, [player.seat])
+      else if (game.phase === 'play' && player.hand.length > player.hp) game.phase = 'discard'
       else nextTurn(game)
       break
     case 'discard':
@@ -623,6 +636,7 @@ export function leaveGame(game: Game, seats: number[], reason: '主动退出' | 
   }
   game.version++
   if (settleWinner(game)) return
+  if (game.setupVersions) return finishSetup(game, seats)
   const trick = game.trick
   if (trick) {
     // 已经造成的伤害仍需完成救援，后面尚未轮到的离场玩家直接跳过。
@@ -644,22 +658,24 @@ export function leaveGame(game: Game, seats: number[], reason: '主动退出' | 
 }
 
 export function submit(game: Game, seat: number, input: unknown) {
-  if (actorSeat(game) !== seat) return false
+  if (actorSeat(game, seat) !== seat) return false
   const player = game.players[seat]
   const action = choices(game, player).find(choice => isDeepStrictEqual(choice, input))
   if (!action) return false
   perform(game, player, action)
   skipDepartedTurn(game)
   game.version++
+  if (game.setupVersions?.has(seat)) game.setupVersions.set(seat, game.version)
   return true
 }
 
 export function view(game: Game, viewer: number) {
-  const actor = actorSeat(game)
+  const actor = actorSeat(game, viewer)
   const living = turnOrder(game, viewer)
   const actions = actor === viewer ? choices(game, game.players[viewer]) : []
   return {
     viewer, version: game.version, round: game.round, turn: game.turn, actor,
+    setupPending: game.setupVersions ? [...game.setupVersions.keys()] : [],
     phase: game.phase, target: game.target, winner: game.winner, attacked: game.attacked,
     attackDamage: game.phase === 'dodge' || game.phase === 'armor' ? game.attackDamage : null,
     attackWeapon: game.attackWeapon,

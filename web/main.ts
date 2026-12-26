@@ -1,9 +1,11 @@
 import type { Action, Card, GameView, Role } from '../game.ts'
+import type { ChatMessage } from '../chat.ts'
+import { createChat } from './chat.ts'
 import { isArmor, isWeapon } from '../equipment.ts'
 import seal from './art/seal-playing.svg?raw'
 
 type Mode = 'online' | 'local'
-type Table = GameView & { id: string, mode: Mode }
+type Table = GameView & { id: string, mode: Mode, messages?: ChatMessage[] }
 type Lobby = { id: string, mode: 'online', size: number, joined: number, viewer: number }
 type Player = Table['players'][number]
 
@@ -54,6 +56,10 @@ const selected = new Set<number>()
 let usingSpear = false
 const table = byId('table')
 const roomId = new URLSearchParams(location.search).get('room')
+const chat = createChat(text => request(
+  `/api/games/${encodeURIComponent(game.id)}/chat`, sessionStorage.getItem(game.id)!,
+  { text, viewer: game.viewer, version: game.version },
+))
 
 function has(type: Action['type']) {
   return game.actions.some(action => action.type === type)
@@ -115,7 +121,7 @@ function showPlayers() {
   byId('rivals').innerHTML = rivals.map(player => {
     const { seat, name, alive, handCount, role } = player
     const target = actionFor(seat)
-    const active = alive && !game.winner && (game.turn === seat || game.actor === seat)
+    const active = alive && !game.winner && (game.phase === 'setup' ? game.setupPending.includes(seat) : game.turn === seat || game.actor === seat)
     const state = [active && 'active', target && 'target', !alive && 'out'].filter(Boolean).join(' ')
     const status = player.left ? '已退出' : '阵亡'
     const description = `${name}，${role ?? '身份未知'}，${alive ? `体力 ${player.hp}，手牌 ${handCount} 张` : status}`
@@ -286,7 +292,7 @@ function showDecision() {
   }
   if (game.phase === 'counter') return showCounter()
   if (game.phase === 'setup' && !selected.size) {
-    if (game.actor !== game.viewer) return decision('开局装备', `等待${current.name}完成装备`)
+    if (game.actor !== game.viewer) return decision('开局装备', `等待其余 ${game.setupPending.length} 人完成装备`)
     decision('开局装备', has('equip') ? '可装备多张，也可直接完成' : '没有可用装备，点击完成')
     button('完成装备', () => send({ type: 'end' }))
     return
@@ -377,6 +383,10 @@ function showDecision() {
 function clearSelection() {
   usingSpear = false
   selected.clear()
+  refreshCards()
+}
+
+function refreshCards() {
   showHand()
   showPlayers()
   showDecision()
@@ -431,8 +441,10 @@ function showLog() {
     `<li><span>${roundLabel(entry.round)}</span>${entry.text}</li>`).join('')
 }
 
-function render() {
+function render(keepSelection = false) {
   table.dataset.screen = 'playing'
+  if (game.players[game.viewer].left || (game.mode === 'local' && game.winner)) chat.hide()
+  else chat.update(game, game.messages)
   const size = game.players.length
   byId('table').dataset.size = String(size)
   byId('size').textContent = size === 5 ? '五人局' : '八人局'
@@ -445,7 +457,8 @@ function render() {
     const items = [player.weapon, player.armor, ...player.mounts].filter(Boolean)
     return items.length ? [`<b>${player.name}</b>　${items.join('、')}`] : []
   }).join('<br>')
-  clearSelection()
+  if (keepSelection) refreshCards()
+  else clearSelection()
   if (dialog('history').open) showLog()
 }
 
@@ -468,6 +481,7 @@ function showLobby(room: Lobby) {
 }
 
 function conceal() {
+  chat.hide()
   selected.clear()
   for (const id of ['self', 'rivals', 'hand', 'goal', 'loadout']) byId(id).replaceChildren()
   table.dataset.screen = 'message'
@@ -498,6 +512,8 @@ function showState(state: Lobby | Table) {
   }
   const switching = game?.viewer !== state.viewer || table.dataset.screen !== 'playing'
   if (game?.viewer !== state.viewer) favicon.href = seatIcons[state.viewer]
+  const keepSelection = !switching && state.setupPending.includes(state.viewer) &&
+    game.phase === 'setup' && game.hand.length === state.hand.length
   game = state
   showCountdown(game.counterMs)
   if (switching && game.mode === 'local' && !game.winner) {
@@ -505,9 +521,9 @@ function showState(state: Lobby | Table) {
     const player = game.players[game.viewer]
     const prompt = game.phase === 'setup' ? '装备' : game.phase === 'play' ? '出牌' : '响应'
     decision(`轮到${player.name}`, `请交给 ${player.seat + 1} 号位${prompt}`)
-    button('查看手牌', render)
+    button('查看手牌', () => render())
   } else {
-    render()
+    render(keepSelection)
   }
 }
 
@@ -517,7 +533,10 @@ function randomKey() {
 }
 
 async function request(path: string, key: string, body?: object) {
-  const headers = { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }
+  const headers = {
+    Authorization: `Bearer ${key}`, 'Content-Type': 'application/json',
+    'X-Chat-Id': String(chat.lastId()),
+  }
   return fetch(path, {
     headers, method: body ? 'POST' : 'GET', body: JSON.stringify(body),
     signal: AbortSignal.timeout(8000),
@@ -577,9 +596,11 @@ async function sync(route: 'view' | 'join' | 'actions' | 'leave', action?: Actio
     const state: Lobby | Table = await response.json()
     if ('joined' in state || state.version !== game?.version || table.dataset.screen !== 'playing') {
       showState(state)
+    } else {
+      chat.receive(state.messages)
     }
-    if ('joined' in state || (state.mode === 'online' && !state.winner && !state.players[state.viewer].left)) {
-      const delay = 'joined' in state || state.actor !== state.viewer ? 900 : 5000
+    if ('joined' in state || (state.mode === 'online' && !state.players[state.viewer].left)) {
+      const delay = 'joined' in state || state.actor !== state.viewer ? 900 : 1500
       const remaining = 'joined' in state || state.phase !== 'counter' ? delay : state.counterMs + 20
       timer = window.setTimeout(() => sync('view'), Math.min(delay, remaining))
     } else if (state.mode === 'local' && state.phase === 'counter') {
@@ -649,7 +670,7 @@ byId('copy').onclick = async () => {
   }
 }
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && (selected.size || usingSpear) && !document.querySelector('dialog[open]')) clearSelection()
+  if (!event.defaultPrevented && event.key === 'Escape' && (selected.size || usingSpear) && !document.querySelector('dialog[open]')) clearSelection()
 })
 
 if (roomId) {
