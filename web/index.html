@@ -57,6 +57,7 @@
           <span class="card" data-card="杀"></span>
           <span class="card" data-card="桃"></span>
         </div>
+        <label id="name-field">用户名<input id="username" maxlength="16" autocomplete="nickname" placeholder="留空使用角色名" /></label>
         <div class="play-modes">
           <button class="action" data-mode="local">同机轮流</button>
           <button class="action" data-mode="online">多人联机</button>
@@ -104,6 +105,10 @@
         <button data-mode="online">多人联机</button>
       </div>
       <p id="mode-info"></p>
+      <details id="local-names">
+        <summary>设置其他席位的用户名</summary>
+        <div></div>
+      </details>
       <div class="modes">
         <button data-size="5"><strong>五人局</strong>主公 1 · 忠臣 1 · 反贼 2 · 内奸 1</button>
         <button data-size="8"><strong>八人局</strong>主公 1 · 忠臣 2 · 反贼 4 · 内奸 1</button>
@@ -163,7 +168,7 @@
       <p><b>卸甲</b>　指定另一名玩家的一件装备。对方弃置该装备，或弃置 2 张手牌保留它。</p>
       <p><b>驰援</b>　令另一名受伤玩家回复 1 点体力，然后你摸 1 张牌。不能抵消，也不能用于濒死救援。</p>
       <p><b>无懈可击</b>　你可以在决斗、顺手牵羊生效前，或响应卸甲、围营、南蛮入侵、万箭齐发时抵消对自己的效果。群体锦囊按座次逐人响应。</p>
-      <p>双方可以轮流抵消对方的无懈可击。每次单独询问是否抵消时限 15 秒，超时视为放弃。对同一目标打出奇数张则抵消原效果，偶数张则继续结算。</p>
+      <p>双方可以轮流抵消对方的无懈可击。空手时自动放弃抵消，有手牌时照常询问。每次单独询问限时 15 秒，超时视为放弃。对同一目标打出奇数张则抵消原效果，偶数张则继续结算。</p>
       <h3>延时锦囊（每种 3 张）</h3>
       <p>对其他玩家使用时，目标可在 15 秒内用无懈可击抵消。生效后放入判定区，头像旁显示「乐」或「电」。回合开始时，按放入顺序逐张掷四面花色骰，判定结束后再摸牌。</p>
       <p><b>乐不思蜀</b>　指定另一名玩家。除红桃外，跳过本回合的出牌阶段，仍需摸牌和弃牌。判定后弃置。</p>

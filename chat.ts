@@ -1,4 +1,5 @@
 import type { Game } from './game.ts'
+import { characters } from './names.ts'
 
 export interface ChatMessage {
   id: number
@@ -18,8 +19,9 @@ export function postMessage(game: Game, inboxes: ChatMessage[][], from: number, 
     if (!match) return '私信格式为 /w 玩家 消息内容'
     const name = match[1].replace(/^<(.+)>$/, '$1')
     const number = name.match(/^(\d+)(?:号位)?$/)
-    const player = number ? game.players[Number(number[1]) - 1] : game.players.find(p => p.name === name)
-    if (!player) return '找不到该玩家，请检查角色名或座号'
+    const player = game.players.find(p => p.name === name || characters[p.seat] === name ||
+      `${p.name}（${characters[p.seat]}）` === name) ?? (number ? game.players[Number(number[1]) - 1] : undefined)
+    if (!player) return '找不到该玩家，请检查用户名、角色名或座号'
     if (player.left) return '这名玩家已退出'
     if (player.seat === from) return '不能给自己发私信'
     to = player.seat

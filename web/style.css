@@ -36,7 +36,7 @@ svg {
 #table:not([data-screen="waiting"]) #lobby,
 #table:not([data-screen="playing"]) :is(#hand, #self, #piles, #rivals, #round, [data-dialog="history"]),
 #table:is([data-screen="home"], [data-screen="waiting"]) #decision,
-#table:is([data-screen="home"], [data-screen="message"]) #size,
+#table:is([data-screen="home"], [data-screen="message"], [data-screen="joining"]) #size,
 [data-screen="home"] [data-dialog="new"],
 #table:not([data-screen="playing"]) [data-dialog="rules"]::before { display: none; }
 #home, #lobby {
@@ -49,7 +49,33 @@ svg {
   text-align: center;
   font-size: clamp(17px, 2.8cqh, 28px);
 }
-#home { gap: 8cqh; }
+#home { gap: 4cqh; }
+#name-field, #local-names label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .7em;
+  font-weight: bold;
+  color: var(--jade);
+  pointer-events: auto;
+  white-space: nowrap;
+}
+#name-field { margin: 1em auto .2em; }
+#decision #name-field { margin: 0 auto 1em; }
+#name-field input, #local-names input {
+  min-width: 0;
+  width: min(46vw, 13em);
+  padding: .55em .7em;
+  font: 16px system-ui, sans-serif;
+  color: var(--ink);
+  background: #fff6e6eb;
+  border: 1px solid var(--gold);
+  border-radius: .4em;
+  outline-color: var(--jade);
+}
+#local-names { margin-top: .8em; }
+#local-names summary { color: var(--jade); cursor: pointer; }
+#local-names label { margin-top: .45em; }
 .sample {
   --width: min(25cqw, 23cqh);
   display: flex;
@@ -75,7 +101,25 @@ svg {
   gap: 1.1em;
   font-size: .95em;
 }
-#seats > div { display: grid; gap: .55em; justify-items: center; }
+#seats > div { display: grid; gap: .55em; justify-items: center; align-content: start; }
+#seats .mine .portrait::after {
+  content: "我";
+  position: absolute;
+  top: -.25em;
+  left: -.25em;
+  background: var(--jade);
+  color: var(--paper);
+  border: 1px solid var(--gold);
+  border-radius: 50%;
+  width: 1.55em;
+  line-height: 1.55;
+  text-shadow: none;
+}
+#seats > div > span:last-child {
+  max-width: min(1.32 * var(--diameter), 19cqw);
+  overflow-wrap: anywhere;
+  font: 600 max(12px, .78em) Arial, sans-serif;
+}
 .vacant {
   display: grid;
   place-items: center;
@@ -301,6 +345,24 @@ nav button + button::before {
 }
 #self .gear { margin: .35em 0; font-size: clamp(11px, .58em, 18px); }
 .player strong { margin-top: .08em; }
+.named { font-size: max(12px, .8em); line-height: 1.1; }
+.named span, .named small { display: block; }
+.named span {
+  max-width: calc(var(--diameter) * 1.2);
+  font-family: Arial, sans-serif;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.named small { color: #74491b; font-size: max(11px, .83em); }
+.player:has(.named) .player-info { display: grid; gap: .05em; }
+.player:has(.named) .count { font-size: .72em; }
+#self .named { max-width: 19cqw; }
+#self .named span { max-width: 100%; }
+@container (width < 540px) {
+  .named span { font-size: 11px; max-width: 17.5cqw; }
+}
 .badge, .identity {
   background: var(--jade);
   color: #fff3dc;
@@ -374,6 +436,8 @@ nav button + button::before {
   color: transparent;
   text-shadow: none;
 }
+#phase.long-name { font-size: 1.42em; overflow: hidden; text-overflow: ellipsis; }
+#hint { overflow-wrap: anywhere; }
 .prompt { margin: .25em 0 .55em; min-height: 1.2em; line-height: 1.2; }
 #countdown:not(:empty) { color: var(--red); margin-left: .5em; white-space: nowrap; }
 #decision[data-counter] .action { font-size: 1em; padding-inline: .64em; }

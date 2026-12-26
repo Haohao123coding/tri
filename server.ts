@@ -4,6 +4,7 @@ import { extname } from 'node:path'
 import { networkInterfaces } from 'node:os'
 import type { ViteDevServer } from 'vite'
 import { postMessage, type ChatMessage } from './chat.ts'
+import { characters, usernameError } from './names.ts'
 import { actorSeat, createGame, expireCounters, leaveGame, submit, view, type Game } from './game.ts'
 
 const lan = process.argv.includes('--lan') && !process.argv.includes('--dev')
@@ -29,7 +30,7 @@ if (process.argv.includes('--dev')) {
 interface Room {
   mode: 'local' | 'online'
   size: 5 | 8
-  members: { key: string, lastSeen: number }[]
+  members: { key: string, lastSeen: number, username: string }[]
   game: Game | null
   inboxes: ChatMessage[][]
   lastUse: number
@@ -74,7 +75,7 @@ async function api(request: IncomingMessage, response: ServerResponse, path: str
   if (method === 'GET' && path === '/api/health') return send(200, { ok: true })
   const key = request.headers.authorization?.match(/^Bearer ([a-f0-9]{32})$/)?.[1]
   if (!key) return send(401, { error: '缺少席位凭证' })
-  let body: { size?: unknown, mode?: unknown, version?: unknown, action?: unknown, text?: unknown, viewer?: unknown } = {}
+  let body: { size?: unknown, mode?: unknown, version?: unknown, action?: unknown, text?: unknown, viewer?: unknown, username?: unknown, localNames?: unknown } = {}
   if (method === 'POST') {
     let text = ''
     request.setEncoding('utf8')
@@ -89,15 +90,24 @@ async function api(request: IncomingMessage, response: ServerResponse, path: str
     }
   }
 
+  const username = typeof body.username === 'string' ? body.username.trim() : ''
   if (method === 'POST' && path === '/api/games') {
     const { mode, size } = body
     if (size !== 5 && size !== 8) return send(400, { error: '请选择五人或八人局' })
     if (mode !== 'local' && mode !== 'online') return send(400, { error: '请选择对局模式' })
+    const names = [username]
+    if (mode === 'local' && Array.isArray(body.localNames)) {
+      for (const name of body.localNames.slice(0, size - 1)) names.push(typeof name === 'string' ? name.trim() : '')
+    }
+    for (const [index, name] of names.entries()) {
+      const error = usernameError(name, names.slice(0, index))
+      if (error) return send(400, { error })
+    }
     const id = crypto.randomUUID()
-    const game = mode === 'local' ? createGame(size) : null
+    const game = mode === 'local' ? createGame(size, mode, names) : null
     const now = Date.now()
     const inboxes = Array.from({ length: size }, () => [])
-    rooms.set(id, { mode, size, members: [{ key, lastSeen: now }], game, inboxes, lastUse: now })
+    rooms.set(id, { mode, size, members: [{ key, lastSeen: now, username }], game, inboxes, lastUse: now })
     return send(201, { id })
   }
   const match = path.match(/^\/api\/games\/([^/]+)\/(view|actions|join|leave|chat)$/)
@@ -114,8 +124,10 @@ async function api(request: IncomingMessage, response: ServerResponse, path: str
   if (route === 'join' && seat < 0) {
     if (mode === 'local') return send(403, { error: '同机对局仅可在原设备操作' })
     if (room.game) return send(409, { error: '房间已满' })
-    seat = members.push({ key, lastSeen: now }) - 1
-    if (members.length === size) room.game = createGame(size, mode)
+    const error = usernameError(username, members.map(member => member.username))
+    if (error) return send(400, { error })
+    seat = members.push({ key, lastSeen: now, username }) - 1
+    if (members.length === size) room.game = createGame(size, mode, members.map(member => member.username))
   }
   if (seat < 0) return send(403, { error: '请先加入房间' })
   room.lastUse = now
@@ -127,7 +139,8 @@ async function api(request: IncomingMessage, response: ServerResponse, path: str
       members.splice(seat, 1)
       return send(200, { left: true })
     }
-    return send(200, { id, mode, size, joined: members.length, viewer: seat })
+    const names = members.map((member, i) => member.username || characters[i])
+    return send(200, { id, mode, size, joined: members.length, viewer: seat, names })
   }
 
   const viewer = () => mode === 'local' ? actorSeat(game) ?? game.turn : seat

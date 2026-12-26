@@ -1,12 +1,13 @@
 import type { Action, Card, GameView, Role } from '../game.ts'
 import type { ChatMessage } from '../chat.ts'
 import { createChat } from './chat.ts'
+import { characters, usernameError } from '../names.ts'
 import { isArmor, isWeapon } from '../equipment.ts'
 import seal from './art/seal-playing.svg?raw'
 
 type Mode = 'online' | 'local'
 type Table = GameView & { id: string, mode: Mode, messages?: ChatMessage[] }
-type Lobby = { id: string, mode: 'online', size: number, joined: number, viewer: number }
+type Lobby = { id: string, mode: 'online', size: number, joined: number, viewer: number, names: string[] }
 type Player = Table['players'][number]
 
 const byId = (id: string) => document.getElementById(id)!
@@ -61,6 +62,29 @@ const selected = new Set<number>()
 let usingSpear = false
 const table = byId('table')
 const roomId = new URLSearchParams(location.search).get('room')
+const username = byId('username') as HTMLInputElement
+const nameField = byId('name-field')
+const localNames = byId('local-names') as HTMLDetailsElement
+username.value = localStorage.getItem('username') ?? ''
+localNames.querySelector('div')!.innerHTML = characters.slice(1).map((name, i) =>
+  `<label>${i + 2} 号位<input maxlength="16" placeholder="${name}" /></label>`).join('')
+const seatInputs = [...localNames.querySelectorAll('input')]
+for (const field of [username, ...seatInputs]) field.oninput = () => field.setCustomValidity('')
+username.onchange = () => {
+  const value = username.value.trim()
+  if (!usernameError(value)) localStorage.setItem('username', value)
+}
+dialog('new').onclose = () => {
+  if (table.dataset.screen === 'joining') byId('controls').before(nameField)
+  else byId('home').querySelector('.play-modes')!.before(nameField)
+}
+
+function validName(field: HTMLInputElement, taken: string[] = []) {
+  const error = usernameError(field.value.trim(), taken)
+  if (error && field !== username) localNames.open = true
+  field.setCustomValidity(error)
+  return field.reportValidity()
+}
 const chat = createChat(text => request(
   `/api/games/${encodeURIComponent(game.id)}/chat`, sessionStorage.getItem(game.id)!,
   { text, viewer: game.viewer, version: game.version },
@@ -124,27 +148,33 @@ function gear(player: Player) {
   </span>`
 }
 
+function tableName({ name, character }: Player) {
+  if (name === character) return `<strong>${name}</strong>`
+  return `<strong class="named" title="${name}（${character}）"><span>${name}</span><small>（${character}）</small></strong>`
+}
+
 function showPlayers() {
   const me = game.players[game.viewer]
   const rivals = [...game.players.slice(game.viewer + 1), ...game.players.slice(0, game.viewer)]
   byId('self').classList.toggle('out', !me.alive)
   const showDistance = game.phase === 'play' && (usingSpear || [...selected].some(i => ['杀', '围营'].includes(game.hand[i])))
   byId('self').innerHTML = `${portrait(me.seat, me.mounts, me.judgments)}
-    <div><span class="identity">${me.role}</span><strong>${me.name}</strong>${gear(me)}${health(me)}</div>`
+    <div><span class="identity">${me.role}</span>${tableName(me)}${gear(me)}${health(me)}</div>`
   byId('rivals').innerHTML = rivals.map(player => {
     const { seat, name, alive, handCount, role } = player
     const target = actionFor(seat)
     const active = alive && !game.winner && (game.phase === 'setup' ? game.setupPending.includes(seat) : game.turn === seat || game.actor === seat)
     const state = [active && 'active', target && 'target', !alive && 'out'].filter(Boolean).join(' ')
     const status = player.left ? '已退出' : '阵亡'
-    const description = `${name}，${role ?? '身份未知'}，${alive ? `体力 ${player.hp}，手牌 ${handCount} 张` : status}`
+    const label = name === player.character ? name : `${name}（${player.character}）`
+    const description = `${label}，${role ?? '身份未知'}，${alive ? `体力 ${player.hp}，手牌 ${handCount} 张` : status}`
     const details = [player.weapon, player.armor, ...player.mounts, ...player.judgments.map(j => j.card), player.distance !== null && `距离 ${player.distance}`].filter(Boolean).join('，')
     return `<button class="player ${state}" data-seat="${seat}" ${target ? '' : 'disabled'}
         aria-label="${target ? '选择目标' : ''}${description}${details ? '，' + details : ''}">
         ${portrait(seat, player.mounts, player.judgments)}
         <span class="badge ${role ? 'known' : ''}">${role ?? '?'}</span>
         ${showDistance && player.distance !== null ? `<span class="distance">距${player.distance}</span>` : ''}
-        <span class="player-info"><strong>${name}</strong><span class="count">${icon('cards')}${handCount}</span></span>
+        <span class="player-info">${tableName(player)}<span class="count">${icon('cards')}${handCount}</span></span>
         ${gear(player)}
         ${health(player)}
       </button>`
@@ -190,6 +220,7 @@ function showHand() {
 }
 
 function decision(title: string, hint: string) {
+  byId('phase').classList.toggle('long-name', title.length > 7)
   byId('phase').textContent = title
   byId('phase').classList.toggle('my-turn', title === '你的回合')
   byId('hint').textContent = hint
@@ -271,7 +302,7 @@ function showDiscard() {
     decision(game.trick ?? '弃牌阶段', `${game.skipPlay ? '跳过出牌，' : ''}需弃 ${count} 张，已选 ${selected.size} 张`)
   }
   button(game.trick === '卸甲' ? '弃两张手牌' : '确认弃牌', () => send(match!)).disabled = !match
-  if (game.phase === 'trick' && !game.counterDepth) counterButton()
+  if (game.phase === 'trick' && !game.counterDepth && game.hand.length) counterButton()
 }
 
 function showTrickResponse() {
@@ -280,7 +311,7 @@ function showTrickResponse() {
   const opponent = game.viewer === game.turn ? game.targets[0] : game.turn
   const name = game.players[opponent].name
   const response = game.actions.find(action => action.type === 'respond')
-  const allowCounter = card !== '决斗' && !game.counterDepth
+  const allowCounter = card !== '决斗' && !game.counterDepth && game.hand.length > 0
   const duel = card === '决斗'
   const hint = allowCounter ? `应对${name}，可出${required}或无懈可击` : `应对${name}，请打出一张「${required}」`
   decision(card, duel ? `应对${name}，请出杀或认输` : hint)
@@ -488,7 +519,8 @@ function render(keepSelection = false) {
   byId('loadout').innerHTML = game.players.flatMap(player => {
     const delays = player.judgments.map(j => `${j.card}（来自${game.players[j.source].name}）`)
     const items = [player.weapon, player.armor, ...player.mounts, ...delays].filter(Boolean)
-    return items.length ? [`<b>${player.name}</b>　${items.join('、')}`] : []
+    const label = player.name === player.character ? player.name : `${player.name}（${player.character}）`
+    return items.length || player.name !== player.character ? [`<b>${label}</b>　${items.join('、')}`] : []
   }).join('<br>')
   if (keepSelection) refreshCards()
   else clearSelection()
@@ -502,7 +534,8 @@ function showLobby(room: Lobby) {
   byId('joined').textContent = `已入座 ${room.joined} / ${room.size}`
   byId('seats').innerHTML = Array.from({ length: room.size }, (_, seat) => {
     const picture = seat < room.joined ? portrait(seat) : '<span class="vacant">待加入</span>'
-    return `<div>${picture}${seat === room.viewer ? '我' : `${seat + 1} 号位`}</div>`
+    const name = room.names[seat] ?? `${seat + 1} 号位`
+    return `<div${seat === room.viewer ? ' class="mine"' : ''}>${picture}<span title="${name}">${name}</span></div>`
   }).join('')
   const link = byId('link') as HTMLInputElement
   if (!link.value) {
@@ -556,6 +589,12 @@ function showState(state: Lobby | Table) {
     showLobby(state)
     return
   }
+  if (!game && state.mode === 'local') {
+    for (const player of state.players) {
+      const field = player.seat === 0 ? username : seatInputs[player.seat - 1]
+      field.value = player.name === player.character ? '' : player.name
+    }
+  }
   const switching = game?.viewer !== state.viewer || table.dataset.screen !== 'playing'
   if (game?.viewer !== state.viewer) favicon.href = seatIcons[state.viewer]
   const keepSelection = !switching && state.setupPending.includes(state.viewer) &&
@@ -600,14 +639,23 @@ function showError(message: string, retry: () => void) {
 
 async function start(nextMode: Mode, size: number) {
   if (busy) return
+  if (!validName(username)) return
+  const names = [username.value.trim()]
+  if (nextMode === 'local') {
+    for (const field of seatInputs.slice(0, size - 1)) {
+      if (!validName(field, names)) return
+      names.push(field.value.trim())
+    }
+  }
   busy = true
   window.clearTimeout(timer)
   dialog('new').close()
   try {
     const key = randomKey()
-    const response = await request('/api/games', key, { size, mode: nextMode })
+    const response = await request('/api/games', key, { size, mode: nextMode, username: names[0], localNames: names.slice(1) })
     if (!response.ok) throw new Error()
     const { id } = await response.json()
+    localStorage.setItem('username', names[0])
     sessionStorage.setItem(id, key)
     location.assign(`?room=${id}`)
   } catch {
@@ -618,12 +666,14 @@ async function start(nextMode: Mode, size: number) {
 
 async function sync(route: 'view' | 'join' | 'actions' | 'leave', action?: Action): Promise<void> {
   if (!roomId || busy) return
+  const joining = route === 'join' && table.dataset.screen === 'joining'
+  if (joining && !validName(username)) return
   busy = true
   window.clearTimeout(timer)
   const key = sessionStorage.getItem(roomId) ?? randomKey()
   sessionStorage.setItem(roomId, key)
   try {
-    const body = action ? { version: game.version, action } : route === 'view' ? undefined : {}
+    const body = action ? { version: game.version, action } : route === 'view' ? undefined : route === 'join' ? { username: username.value.trim() } : {}
     const response = await request(`/api/games/${encodeURIComponent(roomId)}/${route}`, key, body)
     if (response.status === 409 && route === 'actions') {
       busy = false
@@ -631,6 +681,11 @@ async function sync(route: 'view' | 'join' | 'actions' | 'leave', action?: Actio
     }
     if (!response.ok) {
       const { error } = await response.json()
+      if (route === 'join' && response.status === 400) {
+        sessionStorage.removeItem(roomId)
+        showJoin(error)
+        return
+      }
       conceal()
       showCountdown(0)
       decision('无法加入', error)
@@ -642,6 +697,7 @@ async function sync(route: 'view' | 'join' | 'actions' | 'leave', action?: Actio
       return
     }
     const state: Lobby | Table = await response.json()
+    if (nameField.parentElement === byId('decision')) byId('home').append(nameField)
     if ('joined' in state || state.version !== game?.version || table.dataset.screen !== 'playing') {
       showState(state)
     } else {
@@ -669,11 +725,13 @@ function send(action: Action) {
 
 function selectMode(value: Mode) {
   mode = value
+  localNames.hidden = mode !== 'local'
+  byId('mode-info').after(nameField)
   for (const option of document.querySelectorAll<HTMLButtonElement>('#new [data-mode]')) {
     option.setAttribute('aria-pressed', String(option.dataset.mode === mode))
   }
   byId('mode-info').textContent = mode === 'local'
-    ? '在同一台设备上轮流操作，交接时隐藏手牌和身份。'
+    ? '同机轮流操作，交接时隐藏手牌和身份。你的用户名用于 1 号位。'
     : '创建房间并分享链接，每人用自己的浏览器入座。'
   if (!dialog('new').open) dialog('new').showModal()
 }
@@ -739,12 +797,18 @@ document.addEventListener('keydown', event => {
   if (!event.defaultPrevented && event.key === 'Escape' && (selected.size || usingSpear) && !document.querySelector('dialog[open]')) clearSelection()
 })
 
+function showJoin(hint = '加入好友的牌局') {
+  table.dataset.screen = 'joining'
+  decision('多人联机', hint)
+  byId('controls').before(nameField)
+  button('加入房间', () => sync('join'))
+}
+
 if (roomId) {
   table.dataset.screen = 'message'
   if (sessionStorage.getItem(roomId)) {
     sync('join')
   } else {
-    decision('多人联机', '加入好友的牌局')
-    button('加入房间', () => sync('join'))
+    showJoin()
   }
 }

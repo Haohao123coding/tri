@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
+import { characters } from './names.ts'
 import { isArmor, isWeapon, weaponRange, type Armor, type Equipment, type Mount, type Weapon } from './equipment.ts'
 
 export type Role = '主公' | '忠臣' | '反贼' | '内奸'
@@ -82,14 +83,13 @@ function shuffle<T>(items: T[]) {
   return items
 }
 
-export function createGame(size: 5 | 8, mode: 'local' | 'online' = 'local'): Game {
+export function createGame(size: 5 | 8, mode: 'local' | 'online' = 'local', usernames: string[] = []): Game {
   const roles: Role[] = ['主公', '忠臣', '反贼', '反贼', '内奸']
   if (size === 8) roles.push('忠臣', '反贼', '反贼')
-  const names = ['丹枫', '玄羽', '赤焰', '霜白', '青岚', '长林', '夜影', '凌霄']
   const players = shuffle(roles).map((role, seat): Player => {
     const maxHp = role === '主公' ? 5 : 4
     return {
-      seat, name: names[seat], role, maxHp, hp: maxHp, alive: true, left: false,
+      seat, name: usernames[seat] || characters[seat], role, maxHp, hp: maxHp, alive: true, left: false,
       hand: [], judgments: [], weapon: null, armor: null, mounts: {},
     }
   })
@@ -517,6 +517,8 @@ function startTrick(game: Game, user: Player, action: Extract<Action, { type: 't
 
 function askCounter(game: Game) {
   game.phase = 'counter'
+  // 只看公开的手牌数，首次询问和每次反制都跳过空手玩家。
+  if (!game.players[actorSeat(game)!].hand.length) return resolveCounters(game)
   game.trick!.deadline = Date.now() + 15_000
 }
 
@@ -805,7 +807,7 @@ export function view(game: Game, viewer: number) {
     deckCount: game.deck.length, discardCount: game.discard.length,
     players: game.players.map(({ seat, name, role, alive, left, hp, maxHp, hand, mounts, weapon, armor, judgments }) => ({
       judgments,
-      seat, name, alive, left, hp, maxHp, handCount: hand.length,
+      seat, name, character: characters[seat], alive, left, hp, maxHp, handCount: hand.length,
       mounts: Object.values(mounts), weapon, armor, range: attackRange(game.players[seat]),
       distance: alive && game.players[viewer].alive && seat !== viewer ? distance(living, game.players[seat]) : null,
       role: seat === viewer || role === '主公' || !alive || game.winner ? role : null,
