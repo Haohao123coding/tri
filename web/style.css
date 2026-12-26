@@ -450,6 +450,12 @@ nav button + button::before {
 .tactic[data-card="决斗"] { background-position: 100% 0; }
 .tactic[data-card="南蛮入侵"] { background-position: 0 100%; }
 .tactic[data-card="万箭齐发"] { background-position: 33.333% 100%; }
+.tactic:is([data-card="顺手牵羊"], [data-card="卸甲"], [data-card="驰援"]) {
+  background-image: url(./art/tactics.png);
+  background-size: 300% 100%;
+}
+.tactic[data-card="卸甲"] { background-position: center; }
+.tactic[data-card="驰援"] { background-position: right; }
 .tactic[data-card="无懈可击"] {
   background-image: url(./art/stone-lion.png);
   background-size: 100% 100%;

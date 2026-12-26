@@ -41,6 +41,9 @@ const labels: Record<Card, string> = {
   整军: '摸 3 张牌，再从全部手牌中弃 2 张',
   合粮: '选择一名其他玩家，各摸 1 张，不能被抵消',
   围营: '范围内的目标弃 1 张牌，或让你摸 2 张',
+  顺手牵羊: '选择一名其他玩家，随机获得其 1 张手牌',
+  卸甲: '点击对方头像，再指定一件装备',
+  驰援: '令其他受伤玩家回复 1 点体力，你摸 1 张牌',
   决斗: '对方先出杀，双方轮流出杀，认输者受 1 点伤害',
   南蛮入侵: '其他玩家各出 1 张杀，否则受到 1 点伤害',
   万箭齐发: '其他玩家各出 1 张闪，否则受到 1 点伤害',
@@ -237,7 +240,7 @@ function showCounter() {
 
 function discardCount() {
   if (game.trick === '围营') return 1
-  if (game.trick === '整军') return 2
+  if (game.trick === '整军' || game.trick === '卸甲') return 2
   return game.hand.length - game.players[game.viewer].hp
 }
 
@@ -250,11 +253,15 @@ function showDiscard() {
     const user = game.players[game.turn].name
     decision('围营', `弃置 1 张手牌，或让${user}摸 2 张牌`)
     button('让对方摸牌', () => send({ type: 'pass' }), true)
+  } else if (game.trick === '卸甲') {
+    const hint = game.hand.length < 2 ? '手牌不足 2 张' : `弃牌保留 ${selected.size}/2`
+    decision('卸甲', `「${game.equipment}」${hint}`)
+    button('弃置装备', () => send({ type: 'pass' }), true)
   } else {
     decision(game.trick ?? '弃牌阶段', `需弃 ${count} 张，已选 ${selected.size} 张`)
   }
-  button('确认弃牌', () => send(match!)).disabled = !match
-  if (game.trick === '围营' && !game.counterDepth) counterButton()
+  button(game.trick === '卸甲' ? '弃两张手牌' : '确认弃牌', () => send(match!)).disabled = !match
+  if (game.phase === 'trick' && !game.counterDepth) counterButton()
 }
 
 function showTrickResponse() {
@@ -328,7 +335,7 @@ function showDecision() {
     }
     return
   }
-  if (game.phase === 'discard' || (game.phase === 'trick' && game.trick === '围营')) return showDiscard()
+  if (game.phase === 'discard' || (game.phase === 'trick' && (game.trick === '围营' || game.trick === '卸甲'))) return showDiscard()
   if (game.phase === 'trick') return showTrickResponse()
   if (game.phase === 'dodge') {
     const piercing = game.attackWeapon === '青釭剑' && me.armor
@@ -343,7 +350,7 @@ function showDecision() {
   }
   if (game.phase === 'rescue') {
     const recipient = target === me ? '你已濒死' : `${target!.name}濒死`
-    decision(target === me ? '濒死自救' : '濒死救援', `${recipient}，还需回复 ${1 - target!.hp} 点体力`)
+    decision(target === me ? '濒死自救' : '濒死救援', `${recipient}，一张桃或酒即可救回`)
     button('放弃救援', () => send({ type: 'pass' }), true)
     for (const card of ['桃', '酒'] as const) {
       const action = rescueAction(card)
@@ -372,9 +379,9 @@ function showDecision() {
     button('取消选择', clearSelection, true)
     if (single) button('确认使用', () => send(single))
   } else {
-    const last = game.log.at(-1)!.text
+    const last = game.log.at(-1)!
     const prompt = game.actions.some(a => a.type !== 'end') ? '请选择手牌' : '暂无可用手牌'
-    decision('你的回合', game.attacked ? last : prompt)
+    decision('你的回合', game.attacked || last.private ? last.text : prompt)
     button('结束出牌', () => send({ type: 'end' }))
     spearButton()
   }
@@ -402,6 +409,9 @@ function choose(index: number) {
         闪: '需要响应时才可使用「闪」', 桃: '体力已满', 杀: attackReason,
         酒: has('spear') ? '先发动丈八蛇矛，再加选酒' : game.hand.includes('杀') ? attackReason : '出牌时需与「杀」一起使用',
         围营: '攻击范围内没有目标',
+        顺手牵羊: '其他玩家都没有手牌',
+        卸甲: '其他玩家都没有装备',
+        驰援: '没有其他受伤的玩家',
       }
       byId('hint').textContent = reasons[card] ?? labels[card]
     }
@@ -411,7 +421,7 @@ function choose(index: number) {
     if (game.phase === 'dodge') return send({ type: 'dodge' })
     if (game.phase === 'rescue') return send(rescueAction(card)!)
     if (card === '无懈可击' && !has('discard')) return send({ type: 'counter' })
-    if (game.phase === 'trick' && game.trick !== '围营') {
+    if (game.phase === 'trick' && has('respond')) {
       return send(game.actions.find(a => a.type === 'respond')!)
     }
   }
@@ -482,6 +492,8 @@ function showLobby(room: Lobby) {
 
 function conceal() {
   chat.hide()
+  dialog('history').close()
+  byId('log').replaceChildren()
   selected.clear()
   for (const id of ['self', 'rivals', 'hand', 'goal', 'loadout']) byId(id).replaceChildren()
   table.dataset.screen = 'message'
@@ -504,6 +516,7 @@ function showCountdown(milliseconds: number) {
 }
 
 function showState(state: Lobby | Table) {
+  dialog('disarm').close()
   byId('leave').hidden = state.mode !== 'online' ||
     (!('joined' in state) && (!!state.winner || !state.players[state.viewer].alive))
   if ('joined' in state) {
@@ -638,6 +651,24 @@ byId('rivals').onclick = event => {
   const target = (event.target as Element).closest<HTMLElement>('[data-seat]')
   if (!target) return
   const action = actionFor(Number(target.dataset.seat))
+  if (action?.type === 'trick' && action.card === '卸甲') {
+    const picker = dialog('disarm')
+    byId('disarm-title').textContent = `卸甲 · ${game.players[action.target!].name}`
+    const options = byId('disarm-options')
+    options.replaceChildren()
+    for (const choice of game.actions) {
+      if (choice.type !== 'trick' || choice.target !== action.target || !choice.equipment) continue
+      const item = document.createElement('button')
+      item.textContent = choice.equipment
+      item.onclick = () => {
+        picker.close()
+        send(choice)
+      }
+      options.append(item)
+    }
+    picker.showModal()
+    return
+  }
   if (action) send(action)
 }
 for (const opener of document.querySelectorAll<HTMLButtonElement>('[data-dialog]')) {
