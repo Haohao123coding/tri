@@ -5,7 +5,7 @@ import { networkInterfaces } from 'node:os'
 import type { ViteDevServer } from 'vite'
 import { postMessage, type ChatMessage } from './chat.ts'
 import { characters, usernameError } from './names.ts'
-import { actorSeat, createGame, expireCounters, leaveGame, submit, view, type Game } from './game.ts'
+import { actorSeat, createGame, expireCounters, leaveGame, submit, view, type Game, type GameSize } from './game.ts'
 
 const lan = process.argv.includes('--lan') && !process.argv.includes('--dev')
 const port = Number(process.env.PORT ?? 56790)
@@ -29,7 +29,7 @@ if (process.argv.includes('--dev')) {
 
 interface Room {
   mode: 'local' | 'online'
-  size: 5 | 8
+  size: GameSize
   members: { key: string, lastSeen: number, username: string }[]
   game: Game | null
   inboxes: ChatMessage[][]
@@ -93,7 +93,7 @@ async function api(request: IncomingMessage, response: ServerResponse, path: str
   const username = typeof body.username === 'string' ? body.username.trim() : ''
   if (method === 'POST' && path === '/api/games') {
     const { mode, size } = body
-    if (size !== 5 && size !== 8) return send(400, { error: '请选择五人或八人局' })
+    if (size !== 2 && size !== 5 && size !== 8) return send(400, { error: '请选择单挑、五人局或八人局' })
     if (mode !== 'local' && mode !== 'online') return send(400, { error: '请选择对局模式' })
     const names = [username]
     if (mode === 'local' && Array.isArray(body.localNames)) {

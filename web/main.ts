@@ -2,7 +2,7 @@ import type { Action, Card, GameView, Role } from '../game.ts'
 import type { ChatMessage } from '../chat.ts'
 import { createChat } from './chat.ts'
 import { characters, usernameError } from '../names.ts'
-import { isArmor, isWeapon } from '../equipment.ts'
+import { isArmor, isWeapon, weaponRange } from '../equipment.ts'
 import seal from './art/seal-playing.svg?raw'
 
 type Mode = 'online' | 'local'
@@ -33,10 +33,10 @@ const labels: Record<Card, string> = {
   酒: '与杀一起打出造成 2 点伤害，或救援濒死玩家',
   赤兔: '进攻坐骑，你到其他玩家的距离减 1',
   的卢: '防御坐骑，其他玩家到你的距离加 1',
-  诸葛连弩: '范围 1，出杀次数不限',
-  青釭剑: '范围 2，出杀时无视目标防具',
-  丈八蛇矛: '范围 3，两张手牌可当杀',
-  麒麟弓: '范围 5，杀命中后可弃对方一匹坐骑',
+  诸葛连弩: '出杀次数不限',
+  青釭剑: '出杀时无视目标防具',
+  丈八蛇矛: '两张手牌可当杀',
+  麒麟弓: '杀命中后可弃对方一匹坐骑',
   护心镜: '受到伤害前，可弃置此牌抵消全部伤害',
   白银狮子: '每次至多受 1 点伤害，卸下时回复 1 点',
   整军: '摸 3 张牌，再从全部手牌中弃 2 张',
@@ -138,12 +138,21 @@ function health(player: Player) {
   return `<span class="health" aria-label="体力 ${player.hp} / ${player.maxHp}">${hearts.join('')}</span>`
 }
 
+function cardLabel(card: Card) {
+  if (game.players.length === 2) {
+    if (card === '杀') return '对对手使用，造成 1 点伤害'
+    if (card === '围营') return '对手弃 1 张手牌，或让你摸 2 张'
+    if (card === '麒麟弓') return '单挑中没有特殊效果'
+  } else if (isWeapon(card)) return `范围 ${weaponRange[card]}，${labels[card]}`
+  return labels[card]
+}
+
 function gear(player: Player) {
   const { weapon, armor } = player
   if (!weapon && !armor) return ''
   const short = { 诸葛连弩: '连弩', 青釭剑: '青釭', 丈八蛇矛: '蛇矛', 麒麟弓: '麒麟', 护心镜: '护镜', 白银狮子: '银狮' }
   return `<span class="gear">
-    ${weapon ? `<span title="${weapon} · ${labels[weapon]}">${short[weapon]}<b>${player.range}</b></span>` : ''}
+    ${weapon ? `<span title="${weapon} · ${cardLabel(weapon)}">${short[weapon]}${player.range === null ? '' : `<b>${player.range}</b>`}</span>` : ''}
     ${armor ? `<span class="armor" title="${armor} · ${labels[armor]}">${short[armor]}</span>` : ''}
   </span>`
 }
@@ -155,11 +164,12 @@ function tableName({ name, character }: Player) {
 
 function showPlayers() {
   const me = game.players[game.viewer]
+  const duel = game.players.length === 2
   const rivals = [...game.players.slice(game.viewer + 1), ...game.players.slice(0, game.viewer)]
   byId('self').classList.toggle('out', !me.alive)
   const showDistance = game.phase === 'play' && (usingSpear || [...selected].some(i => ['杀', '围营'].includes(game.hand[i])))
   byId('self').innerHTML = `${portrait(me.seat, me.mounts, me.judgments)}
-    <div><span class="identity">${me.role}</span>${tableName(me)}${gear(me)}${health(me)}</div>`
+    <div>${me.role ? `<span class="identity">${me.role}</span>` : ''}${tableName(me)}${gear(me)}${health(me)}</div>`
   byId('rivals').innerHTML = rivals.map(player => {
     const { seat, name, alive, handCount, role } = player
     const target = actionFor(seat)
@@ -167,12 +177,12 @@ function showPlayers() {
     const state = [active && 'active', target && 'target', !alive && 'out'].filter(Boolean).join(' ')
     const status = player.left ? '已退出' : '阵亡'
     const label = name === player.character ? name : `${name}（${player.character}）`
-    const description = `${label}，${role ?? '身份未知'}，${alive ? `体力 ${player.hp}，手牌 ${handCount} 张` : status}`
+    const description = `${label}，${duel ? '' : (role ?? '身份未知') + '，'}${alive ? `体力 ${player.hp}，手牌 ${handCount} 张` : status}`
     const details = [player.weapon, player.armor, ...player.mounts, ...player.judgments.map(j => j.card), player.distance !== null && `距离 ${player.distance}`].filter(Boolean).join('，')
     return `<button class="player ${state}" data-seat="${seat}" ${target ? '' : 'disabled'}
         aria-label="${target ? '选择目标' : ''}${description}${details ? '，' + details : ''}">
         ${portrait(seat, player.mounts, player.judgments)}
-        <span class="badge ${role ? 'known' : ''}">${role ?? '?'}</span>
+        ${duel ? '' : `<span class="badge ${role ? 'known' : ''}">${role ?? '?'}</span>`}
         ${showDistance && player.distance !== null ? `<span class="distance">距${player.distance}</span>` : ''}
         <span class="player-info">${tableName(player)}<span class="count">${icon('cards')}${handCount}</span></span>
         ${gear(player)}
@@ -215,7 +225,7 @@ function showHand() {
     const gearClass = isWeapon(card) || isArmor(card) ? ' equipment' : ''
     return `<button class="card${card.length > 1 ? ' tactic' : ''}${gearClass}" data-card="${card}" data-index="${i}" style="${style}"
         aria-label="${card}" aria-pressed="${selected.has(i)}"
-        aria-disabled="${!selected.has(i) && !playable(card)}" title="${card} · ${labels[card]}"></button>`
+        aria-disabled="${!selected.has(i) && !playable(card)}" title="${card} · ${cardLabel(card)}"></button>`
   }).join('')
 }
 
@@ -332,9 +342,11 @@ function showDecision() {
   const current = game.players[game.turn]
   const target = game.target === null ? null : game.players[game.target]
   if (game.winner) {
-    const won = game.winner.includes(me.role!)
-    const title = game.mode === 'local' ? '对局结束' : won ? '你赢了' : '你输了'
-    decision(title, `${game.winner}获胜`)
+    const winner = game.winner
+    const won = typeof winner === 'string' ? winner.includes(me.role!) : winner.seat === me.seat
+    const draw = typeof winner !== 'string' && winner.seat === null
+    const title = draw ? '平局' : game.mode === 'local' ? '对局结束' : won ? '你赢了' : '你输了'
+    decision(title, game.log.at(-1)!.text)
     button('再来一局', () => start(game.mode, game.players.length))
     return
   }
@@ -348,8 +360,12 @@ function showDecision() {
     return
   }
   if (game.phase === 'setup' && !selected.size) {
-    if (game.actor !== game.viewer) return decision('开局装备', `等待其余 ${game.setupPending.length} 人完成装备`)
-    decision('开局装备', has('equip') ? '可装备多张，也可直接完成' : '没有可用装备，点击完成')
+    const first = game.players.length === 2 ? (game.viewer === game.firstSeat ? '你先手 · ' : '对方先手 · ') : ''
+    if (game.actor !== game.viewer) {
+      const waiting = first ? '等待对方完成装备' : `等待其余 ${game.setupPending.length} 人完成装备`
+      return decision('开局装备', first + waiting)
+    }
+    decision('开局装备', first + (has('equip') ? '可连续装备多张' : '无装备，可直接完成'))
     button('完成装备', () => send({ type: 'end' }))
     return
   }
@@ -419,12 +435,12 @@ function showDecision() {
     button('使用桃', () => send({ type: 'heal' }))
   } else if (isWeapon(card) || isArmor(card) || card === '赤兔' || card === '的卢') {
     const replacing = isWeapon(card) ? me.weapon : isArmor(card) ? me.armor : me.mounts.find(c => c === card)
-    decision(card, replacing === card ? '已装备同名牌，替换后原牌弃置' : labels[card])
+    decision(card, replacing === card ? '已装备同名牌，替换后原牌弃置' : cardLabel(card))
     button('取消选择', clearSelection, true)
     button(replacing ? '确认替换' : '确认装备', () => send({ type: 'equip', card }))
   } else if (card) {
     const single = game.actions.find(a => a.type === 'trick' && a.card === card && a.target === undefined)
-    decision(card, labels[card])
+    decision(card, cardLabel(card))
     button('取消选择', clearSelection, true)
     if (single) button('确认使用', () => send(single))
     if (card === '闪电') {
@@ -466,7 +482,7 @@ function choose(index: number) {
         卸甲: '其他玩家都没有装备',
         驰援: '没有其他受伤的玩家',
       }
-      byId('hint').textContent = reasons[card] ?? labels[card]
+      byId('hint').textContent = reasons[card] ?? cardLabel(card)
     }
     return
   }
@@ -504,18 +520,22 @@ function showLog() {
     `<li><span>${roundLabel(entry.round)}</span>${entry.text}</li>`).join('')
 }
 
+function showSize(size: number) {
+  table.dataset.size = String(size)
+  byId('size').textContent = size === 2 ? '单挑' : size === 5 ? '五人局' : '八人局'
+  document.title = `山河局 · ${byId('size').textContent}`
+}
+
 function render(keepSelection = false) {
   table.dataset.screen = 'playing'
   if (game.players[game.viewer].left || (game.mode === 'local' && game.winner)) chat.hide()
   else chat.update(game, game.messages)
-  const size = game.players.length
-  byId('table').dataset.size = String(size)
-  byId('size').textContent = size === 5 ? '五人局' : '八人局'
+  showSize(game.players.length)
   byId('round').textContent = roundLabel(game.round)
   byId('deck').textContent = String(game.deckCount)
   byId('discard').textContent = String(game.discardCount)
-  const role = game.players[game.viewer].role!
-  byId('goal').textContent = `你的身份是${role}，目标是${goals[role]}。`
+  const role = game.players[game.viewer].role
+  byId('goal').textContent = role ? `你的身份是${role}，目标是${goals[role]}。` : `本局由${game.players[game.firstSeat].name}先手。`
   byId('loadout').innerHTML = game.players.flatMap(player => {
     const delays = player.judgments.map(j => `${j.card}（来自${game.players[j.source].name}）`)
     const items = [player.weapon, player.armor, ...player.mounts, ...delays].filter(Boolean)
@@ -529,8 +549,7 @@ function render(keepSelection = false) {
 
 function showLobby(room: Lobby) {
   table.dataset.screen = 'waiting'
-  table.dataset.size = String(room.size)
-  byId('size').textContent = room.size === 5 ? '五人局' : '八人局'
+  showSize(room.size)
   byId('joined').textContent = `已入座 ${room.joined} / ${room.size}`
   byId('seats').innerHTML = Array.from({ length: room.size }, (_, seat) => {
     const picture = seat < room.joined ? portrait(seat) : '<span class="vacant">待加入</span>'
@@ -731,7 +750,7 @@ function selectMode(value: Mode) {
     option.setAttribute('aria-pressed', String(option.dataset.mode === mode))
   }
   byId('mode-info').textContent = mode === 'local'
-    ? '同机轮流操作，交接时隐藏手牌和身份。你的用户名用于 1 号位。'
+    ? '同机轮流操作，交接时隐藏手牌。你的用户名用于 1 号位。'
     : '创建房间并分享链接，每人用自己的浏览器入座。'
   if (!dialog('new').open) dialog('new').showModal()
 }
