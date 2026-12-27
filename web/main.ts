@@ -58,7 +58,6 @@ let game: Table
 let busy = false
 let mode: Mode = 'local'
 let timer: number | undefined
-let countdown: number | undefined
 const selected = new Set<number>()
 let usingSpear = false
 let usingEffect = false
@@ -741,22 +740,6 @@ function conceal() {
   table.dataset.screen = 'message'
 }
 
-function showCountdown(milliseconds: number) {
-  window.clearInterval(countdown)
-  const label = byId('countdown')
-  label.textContent = ''
-  byId('decision').toggleAttribute('data-counter', milliseconds > 0)
-  if (!milliseconds) return
-  const end = performance.now() + milliseconds
-  function tick() {
-    const seconds = Math.max(0, Math.ceil((end - performance.now()) / 1000))
-    label.textContent = `${seconds} 秒`
-    if (!seconds) window.clearInterval(countdown)
-  }
-  countdown = window.setInterval(tick, 200)
-  tick()
-}
-
 let rollTimer: number | undefined
 function showRoll(roll: NonNullable<GameView['lastRoll']>) {
   const banner = byId('roll')
@@ -789,7 +772,6 @@ function showState(state: Lobby | Table) {
   const rolled = state.lastRoll && state.lastRoll.version > (game?.version ?? state.version - 1)
   game = state
   if (rolled) showRoll(state.lastRoll!)
-  showCountdown(game.counterMs)
   if (switching && game.mode === 'local' && !game.winner) {
     conceal()
     const player = game.players[game.viewer]
@@ -819,7 +801,6 @@ async function request(path: string, key: string, body?: object) {
 
 function showError(message: string, retry: () => void) {
   conceal()
-  showCountdown(0)
   decision('暂时无法进入', message)
   button('重试', retry)
 }
@@ -874,7 +855,6 @@ async function sync(route: 'view' | 'join' | 'actions' | 'leave', action?: Actio
         return
       }
       conceal()
-      showCountdown(0)
       decision('无法加入', error)
       button('返回首页', () => location.assign('/'))
       return
@@ -892,10 +872,7 @@ async function sync(route: 'view' | 'join' | 'actions' | 'leave', action?: Actio
     }
     if ('joined' in state || (state.mode === 'online' && !state.players[state.viewer].left)) {
       const delay = 'joined' in state || state.actor !== state.viewer ? 900 : 1500
-      const remaining = 'joined' in state || state.phase !== 'counter' ? delay : state.counterMs + 20
-      timer = window.setTimeout(() => sync('view'), Math.min(delay, remaining))
-    } else if (state.mode === 'local' && state.phase === 'counter') {
-      timer = window.setTimeout(() => sync('view'), state.counterMs + 20)
+      timer = window.setTimeout(() => sync('view'), delay)
     }
   } catch {
     const reconnect = () => sync(route === 'join' ? 'join' : 'view')

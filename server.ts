@@ -5,7 +5,7 @@ import { networkInterfaces } from 'node:os'
 import type { ViteDevServer } from 'vite'
 import { postMessage, type ChatMessage } from './chat.ts'
 import { characters, usernameError } from './names.ts'
-import { actorSeat, createGame, expireCounters, leaveGame, submit, view, type Game, type GameSize } from './game.ts'
+import { actorSeat, createGame, leaveGame, submit, view, type Game, type GameSize } from './game.ts'
 
 const lan = process.argv.includes('--lan') && !process.argv.includes('--dev')
 const port = Number(process.env.PORT ?? 56790)
@@ -40,7 +40,6 @@ const rooms = new Map<string, Room>()
 const disconnectTimeout = 60_000
 
 function updateRoom(room: Room, now: number) {
-  if (room.game) expireCounters(room.game, now)
   if (room.mode !== 'online' || room.game?.winner) return
   const cutoff = now - disconnectTimeout
   if (!room.game) {

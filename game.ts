@@ -41,7 +41,6 @@ interface PendingTrick {
   targets: number[]
   counters: number // 整张锦囊结算完后一起弃置
   depth: number // 当前目标这一轮打出的无懈可击张数
-  deadline: number
 }
 
 interface Player {
@@ -614,7 +613,7 @@ function startTrick(game: Game, user: Player, action: Extract<Action, { type: 't
   if (card === '整军') targets = [user.seat]
   else if (target !== undefined) targets = [target]
   user.hand.splice(user.hand.indexOf(card), 1)
-  game.trick = { card, targets, equipment, counters: 0, depth: 0, deadline: 0 }
+  game.trick = { card, targets, equipment, counters: 0, depth: 0 }
   const names = targets.map(seat => game.players[seat].name).join('、')
   record(game, `${user.name}对${names}使用了「${card}」${equipment ? `，指定「${equipment}」` : ''}`)
   switch (card) {
@@ -652,8 +651,7 @@ function startTrick(game: Game, user: Player, action: Extract<Action, { type: 't
 function askCounter(game: Game) {
   game.phase = 'counter'
   // 只看公开的手牌数，首次询问和每次反制都跳过空手玩家。
-  if (!game.players[actorSeat(game)!].hand.length) return resolveCounters(game)
-  game.trick!.deadline = Date.now() + 15_000
+  if (!game.players[actorSeat(game)!].hand.length) resolveCounters(game)
 }
 
 function resolveCounters(game: Game) {
@@ -680,12 +678,6 @@ function resolveCounters(game: Game) {
     }
     game.phase = 'trick'
   }
-}
-
-export function expireCounters(game: Game, now: number) {
-  if (game.phase !== 'counter' || now < game.trick!.deadline) return
-  resolveCounters(game)
-  game.version++
 }
 
 function finishTarget(game: Game) {
@@ -1035,7 +1027,6 @@ export function view(game: Game, viewer: number) {
     equipment: game.trick?.equipment ?? null,
     targets: game.trick ? [...game.trick.targets] : [],
     counterDepth: game.trick?.depth ?? 0,
-    counterMs: game.phase === 'counter' ? Math.max(0, game.trick!.deadline - Date.now()) : 0,
     deckCount: game.deck.length, discardCount: game.discard.length,
     players: game.players.map(({ seat, name, role, alive, left, hp, maxHp, hand, mounts, weapon, armor, judgments, effect, disabled }) => ({
       judgments,

@@ -539,8 +539,6 @@ nav button + button::before {
 #phase.long-name { font-size: 1.42em; overflow: hidden; text-overflow: ellipsis; }
 #hint { overflow-wrap: anywhere; }
 .prompt { margin: .25em 0 .55em; min-height: 1.2em; line-height: 1.2; }
-#countdown:not(:empty) { color: var(--red); margin-left: .5em; white-space: nowrap; }
-#decision[data-counter] .action { font-size: 1em; padding-inline: .64em; }
 #controls { gap: .7em; justify-content: center; }
 #controls:has(:nth-child(3)) { gap: .45em; }
 #controls:has(:nth-child(3)) .action {
@@ -883,7 +881,6 @@ dialog p + p { margin-top: .4em; }
   nav svg { width: 1.55em; height: 1.55em; }
   #decision { top: 39%; width: 75%; }
   .prompt { max-width: 65cqw; margin-inline: auto; }
-  #decision[data-counter] .action { font-size: min(4cqw, 16px); }
   .title svg { width: 1.15em; }
   .action { font-size: 1em; padding: .6em .75em; }
   #hand { top: 64%; --width: min(20.5cqw, 12cqh); }
