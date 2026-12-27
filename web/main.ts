@@ -449,9 +449,10 @@ function showDecision() {
     }
   } else {
     const last = game.log.at(-1)!
-    const prompt = game.actions.some(a => a.type !== 'end') ? '请选择手牌' : '暂无可用手牌'
+    const prompt = game.actions.some(a => a.type !== 'end' && a.type !== 'unequip') ? '请选择手牌' : '暂无可用手牌'
     decision('你的回合', game.attacked || last.private ? last.text : prompt)
     button('结束出牌', () => send({ type: 'end' }))
+    if (has('unequip')) button('弃置装备', () => chooseEquipment(game.viewer), true)
     spearButton()
   }
 }
@@ -759,28 +760,36 @@ byId('hand').onclick = event => {
   const card = (event.target as Element).closest<HTMLElement>('[data-index]')
   if (card) choose(Number(card.dataset.index))
 }
+function chooseEquipment(seat: number) {
+  const picker = dialog('disarm')
+  const own = seat === game.viewer
+  const player = game.players[seat]
+  byId('disarm-title').textContent = own ? '弃置装备' : `卸甲 · ${player.name}`
+  byId('disarm-hint').textContent = own ? '选中的装备将直接进入弃牌堆。' : '选择要卸下的装备。对方可以弃置 2 张手牌保留它。'
+  const options = byId('disarm-options')
+  options.replaceChildren()
+  for (const choice of game.actions) {
+    const card = own ? (choice.type === 'unequip' && choice.card)
+      : (choice.type === 'trick' && choice.target === seat && choice.equipment)
+    if (!card) continue
+    const item = document.createElement('button')
+    item.textContent = own ? `弃置${card}` : card
+    if (own && card === '白银狮子' && player.hp < player.maxHp) item.textContent += '（回复 1 点体力）'
+    item.onclick = () => {
+      picker.close()
+      send(choice)
+    }
+    options.append(item)
+  }
+  picker.showModal()
+}
+
 byId('rivals').onclick = event => {
   const target = (event.target as Element).closest<HTMLElement>('[data-seat]')
   if (!target) return
-  const action = actionFor(Number(target.dataset.seat))
-  if (action?.type === 'trick' && action.card === '卸甲') {
-    const picker = dialog('disarm')
-    byId('disarm-title').textContent = `卸甲 · ${game.players[action.target!].name}`
-    const options = byId('disarm-options')
-    options.replaceChildren()
-    for (const choice of game.actions) {
-      if (choice.type !== 'trick' || choice.target !== action.target || !choice.equipment) continue
-      const item = document.createElement('button')
-      item.textContent = choice.equipment
-      item.onclick = () => {
-        picker.close()
-        send(choice)
-      }
-      options.append(item)
-    }
-    picker.showModal()
-    return
-  }
+  const seat = Number(target.dataset.seat)
+  const action = actionFor(seat)
+  if (action?.type === 'trick' && action.card === '卸甲') return chooseEquipment(seat)
   if (action) send(action)
 }
 for (const opener of document.querySelectorAll<HTMLButtonElement>('[data-dialog]')) {

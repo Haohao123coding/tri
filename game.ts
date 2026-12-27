@@ -17,6 +17,7 @@ type Phase = 'setup' | 'judge' | 'play' | 'dodge' | 'armor' | 'bow' | 'rescue' |
 export type Action =
   | { type: 'roll' }
   | { type: 'equip', card: Equipment }
+  | { type: 'unequip', card: Equipment }
   | { type: 'dismount', card: Mount }
   | { type: 'mirror' }
   | { type: 'spear', cards: Card[], target?: number, wine?: true }
@@ -308,6 +309,10 @@ function attackRange(player: Player) {
   return player.weapon ? weaponRange[player.weapon] : 1
 }
 
+function equipped(player: Player) {
+  return [player.weapon, player.armor, ...Object.values(player.mounts)].filter(card => card != null)
+}
+
 function playChoices(game: Game, player: Player): Action[] {
   const actions: Action[] = []
   const hand = new Set(player.hand)
@@ -318,6 +323,7 @@ function playChoices(game: Game, player: Player): Action[] {
   }
   if (game.phase === 'setup') return [...actions, { type: 'end' }]
 
+  for (const card of equipped(player)) actions.push({ type: 'unequip', card })
   const living = turnOrder(game)
   const others = living.slice(1)
   const inRange = game.players.length === 2 ? others : others.filter(target => distance(living, target) <= attackRange(player))
@@ -347,8 +353,8 @@ function playChoices(game: Game, player: Player): Action[] {
         break
       case '卸甲':
         for (const target of others) {
-          for (const equipment of [target.weapon, target.armor, ...Object.values(target.mounts)]) {
-            if (equipment) actions.push({ type: 'trick', card, target: target.seat, equipment })
+          for (const equipment of equipped(target)) {
+            actions.push({ type: 'trick', card, target: target.seat, equipment })
           }
         }
         break
@@ -653,6 +659,10 @@ function perform(game: Game, player: Player, action: Action) {
       break
     case 'equip':
       equip(game, player, action.card)
+      break
+    case 'unequip':
+      record(game, `${player.name}主动弃置了「${action.card}」`)
+      removeEquipment(game, player, action.card)
       break
     case 'spear':
       for (const card of action.cards) discard(game, player, card)

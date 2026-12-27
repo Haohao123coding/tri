@@ -119,7 +119,7 @@
     <dialog id="disarm" aria-labelledby="disarm-title">
       <form method="dialog"><button aria-label="关闭">×</button></form>
       <h2 id="disarm-title"></h2>
-      <p>选择要卸下的装备。对方可以弃置 2 张手牌保留它。</p>
+      <p id="disarm-hint"></p>
       <div id="disarm-options" class="modes"></div>
     </dialog>
     <dialog id="history" aria-labelledby="log-title">
@@ -150,6 +150,7 @@
       <p><b>酒（8 张）</b>出牌时选中一张酒和一张杀，再点击高亮头像。此次杀造成 2 点伤害，一张闪可全部抵消。也可在濒死时用酒自救或救人，每张回复 1 点体力。</p>
       <h3>装备与判定区</h3>
       <p>出牌时选中装备并确认，立即生效。武器、防具<span class="role-rules">、进攻坐骑、防御坐骑</span>各有一栏，新装备替换同栏旧牌。装备公开，不计入手牌数，不占用出杀次数。</p>
+      <p>自己的出牌阶段可以点击「弃置装备」，选择一件已装备的牌放入弃牌堆。次数不限，照常触发装备离开时的效果。</p>
       <p id="loadout"></p>
       <h3>武器（每种 1 张）</h3>
       <p class="role-rules">身份局默认攻击范围为 1。武器旁的数字表示当前攻击范围，适用于杀和围营。</p>
