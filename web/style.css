@@ -628,58 +628,39 @@ nav button + button::before {
   width: var(--width);
   aspect-ratio: 3 / 5;
   border-radius: 6%;
-  background: var(--paper) url(./art/cards.png) 0 0 / 600% 400% no-repeat;
+  background-color: var(--paper);
+  background-image: var(--face), url(./art/card.png);
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
   transform: translateY(calc(var(--drop) - var(--lift, 0%))) rotate(var(--angle));
   box-shadow: 0 0 0 1px #854d0b, -2px 4px 9px #5e3a1438, 0 9px 17px #5633082b;
   transition: transform .17s ease, box-shadow .17s ease;
 }
 
-/* cards.png 按 6 列 × 4 行排列，每格 600 × 1000。 */
-.card.tactic { color: #302116; }
-.card.equipment { color: #733814; }
-
-.card[data-card="杀"] { background-position: 0% 0; }
-.card[data-card="闪"] { background-position: 20% 0; }
-.card[data-card="桃"] { background-position: 40% 0; }
-.card[data-card="酒"] { background-position: 60% 0; }
-.card[data-card="赤兔"] { background-position: 80% 0; color: var(--red); }
-.card[data-card="的卢"] { background-position: 100% 0; color: var(--jade); }
-
-.card[data-card="诸葛连弩"] { background-position: 0% calc(100% / 3); }
-.card[data-card="青釭剑"] { background-position: 20% calc(100% / 3); }
-.card[data-card="丈八蛇矛"] { background-position: 40% calc(100% / 3); }
-.card[data-card="麒麟弓"] { background-position: 60% calc(100% / 3); }
-.card[data-card="护心镜"] { background-position: 80% calc(100% / 3); color: #194666; }
-.card[data-card="白银狮子"] { background-position: 100% calc(100% / 3); color: #194666; }
-
-.card[data-card="整军"] { background-position: 0% calc(200% / 3); }
-.card[data-card="合粮"] { background-position: 20% calc(200% / 3); }
-.card[data-card="围营"] { background-position: 40% calc(200% / 3); }
-.card[data-card="决斗"] { background-position: 60% calc(200% / 3); }
-.card[data-card="南蛮入侵"] { background-position: 80% calc(200% / 3); }
-.card[data-card="万箭齐发"] { background-position: 100% calc(200% / 3); }
-
-.card[data-card="无懈可击"] { background-position: 0% 100%; }
-.card[data-card="顺手牵羊"] { background-position: 20% 100%; }
-.card[data-card="卸甲"] { background-position: 40% 100%; }
-.card[data-card="驰援"] { background-position: 60% 100%; }
-.card[data-card="乐不思蜀"] { background-position: 80% 100%; }
-.card[data-card="闪电"] { background-position: 100% 100%; }
-.tactic::before {
-  content: attr(data-card);
-  position: absolute;
-  left: 6%;
-  top: 9%;
-  background: #fff0d8df;
-  box-shadow: 0 0 .16em .1em #fff0d8df;
-  padding: .04em .06em;
-  writing-mode: vertical-rl;
-  font-size: calc(var(--width) * .245);
-  font-weight: 900;
-  letter-spacing: .02em;
-  line-height: 1;
-  text-shadow: 0 1px #fff7ed;
-}
+.card[data-card="杀"] { --face: url(./art/cards/01.png); }
+.card[data-card="闪"] { --face: url(./art/cards/02.png); }
+.card[data-card="桃"] { --face: url(./art/cards/03.png); }
+.card[data-card="酒"] { --face: url(./art/cards/04.png); }
+.card[data-card="赤兔"] { --face: url(./art/cards/05.png); }
+.card[data-card="的卢"] { --face: url(./art/cards/06.png); }
+.card[data-card="诸葛连弩"] { --face: url(./art/cards/07.png); }
+.card[data-card="青釭剑"] { --face: url(./art/cards/08.png); }
+.card[data-card="丈八蛇矛"] { --face: url(./art/cards/09.png); }
+.card[data-card="麒麟弓"] { --face: url(./art/cards/10.png); }
+.card[data-card="护心镜"] { --face: url(./art/cards/11.png); }
+.card[data-card="白银狮子"] { --face: url(./art/cards/12.png); }
+.card[data-card="整军"] { --face: url(./art/cards/13.png); }
+.card[data-card="合粮"] { --face: url(./art/cards/14.png); }
+.card[data-card="围营"] { --face: url(./art/cards/15.png); }
+.card[data-card="决斗"] { --face: url(./art/cards/16.png); }
+.card[data-card="南蛮入侵"] { --face: url(./art/cards/17.png); }
+.card[data-card="万箭齐发"] { --face: url(./art/cards/18.png); }
+.card[data-card="无懈可击"] { --face: url(./art/cards/19.png); }
+.card[data-card="顺手牵羊"] { --face: url(./art/cards/20.png); }
+.card[data-card="卸甲"] { --face: url(./art/cards/21.png); }
+.card[data-card="驰援"] { --face: url(./art/cards/22.png); }
+.card[data-card="乐不思蜀"] { --face: url(./art/cards/23.png); }
+.card[data-card="闪电"] { --face: url(./art/cards/24.png); }
 .card + .card { margin-left: calc(var(--width) * -.087); }
 @container (aspect-ratio >= 5/4) and (width >= 800px) {
   /* 六张及以上手牌为旁边的装备和体力留出空间。 */

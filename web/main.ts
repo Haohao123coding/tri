@@ -267,8 +267,7 @@ function showHand() {
   hand.innerHTML = game.hand.map((card, i) => {
     const offset = (i - (count - 1) / 2) / Math.max(2.5, (count - 1) / 2)
     const style = `--angle:${offset * 7}deg; --drop:${offset ** 2 * 8}%;`
-    const gearClass = isWeapon(card) || isArmor(card) ? ' equipment' : ''
-    return `<button class="card${card.length > 1 ? ' tactic' : ''}${gearClass}" data-card="${card}" data-index="${i}" style="${style}"
+    return `<button class="card" data-card="${card}" data-index="${i}" style="${style}"
         aria-label="${card}" aria-pressed="${selected.has(i)}"
         aria-disabled="${!selected.has(i) && !playable(card)}" title="${card} · ${cardLabel(card)}"></button>`
   }).join('')
