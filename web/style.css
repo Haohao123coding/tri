@@ -146,11 +146,16 @@ svg {
   #seats { gap: .8em; font-size: min(4cqw, 20px); }
   [data-size="8"] #seats { display: grid; grid-template-columns: repeat(4, 1fr); }
 }
+body {
+  display: grid;
+  grid-template-rows: minmax(540px, 1fr) auto;
+  min-height: max(590px, 100dvh);
+  position: relative;
+  background: url(./art/landscape.png) center / 100% 100% no-repeat;
+}
 #table {
-  height: max(590px, 100dvh);
   position: relative;
   container-type: size;
-  background: url(./art/landscape.png) center / 100% 100% no-repeat;
   overflow: hidden;
   user-select: none;
   font-weight: 700;
@@ -205,6 +210,22 @@ nav button + button::before {
   clip-path: polygon(0 50%, 45% 50%, 45% 0, 100% 0, 100% 50%, 58% 50%, 58% 100%, 0 100%);
 }
 #round::after { transform: scaleX(-1); }
+#effects-open {
+  color: var(--jade);
+  font-size: .78em;
+  padding: .18em .55em;
+  border: 1px solid var(--gold);
+  border-radius: .35em;
+  background: #fff4dfab;
+}
+#effects-open:hover { background: var(--jade); color: var(--paper); }
+@container (aspect-ratio >= 5/4) and (width >= 800px) {
+  #round { left: 42%; gap: .45em; }
+  #round::before, #round::after { width: 1.8em; }
+}
+@container (aspect-ratio >= 5/4) and (800px <= width < 960px) {
+  #round::before, #round::after { display: none; }
+}
 #roll {
   position: absolute;
   top: 2%;
@@ -261,12 +282,74 @@ nav button + button::before {
   column-gap: .7em;
   align-content: center;
 }
-[data-size="2"] .player .portrait { grid-column: 1; grid-row: 1 / 4; }
+[data-size="2"] .player .avatar { grid-column: 1; grid-row: 1 / 4; }
 [data-size="2"] .player :is(.player-info, .gear, .health) { grid-column: 2; }
 [data-size="2"] .player .player-info { align-self: end; display: flex; gap: .5em; }
 [data-size="2"] .player .health { grid-row: 3; align-self: start; }
 [data-size="2"] .player .named span { max-width: 35cqw; }
 [data-size="2"] .player .named { font-size: 1em; }
+.avatar {
+  display: grid;
+  justify-items: center;
+  width: var(--diameter);
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+}
+.effect-label {
+  z-index: 1;
+  margin-top: .25em;
+  padding: .13em .45em;
+  border: 1px solid #c69b56;
+  border-radius: .35em;
+  color: var(--paper);
+  background: var(--jade);
+  text-align: center;
+  text-shadow: none;
+  font: 600 clamp(11px, min(1.12cqw, 1.9cqh), 20px)/1.25 system-ui, sans-serif;
+  width: max-content;
+  max-width: 14cqw;
+  text-wrap: balance;
+  cursor: help;
+}
+.effect-label:hover { background: #18605b; }
+#my-effect:empty, #table:not([data-screen="playing"]) + #my-effect { display: none; }
+#my-effect {
+  padding: .4em 3vw;
+  font-size: clamp(16px, 1.65vw, 26px);
+  font-weight: 700;
+  line-height: 1.35;
+  text-shadow: 0 0 4px var(--paper), 0 0 8px var(--paper);
+  text-align: center;
+  text-wrap: balance;
+}
+@media (aspect-ratio >= 5/4) and (width >= 800px) {
+  #my-effect {
+    position: absolute;
+    inset: auto 21% 0;
+    padding: 0 0 .36em;
+    font-size: clamp(15px, min(1.53vw, 2.55dvh), 26px);
+    line-height: 1.25;
+  }
+  #table:has(+ #my-effect:not(:empty)) #hand { --width: min(10.6cqw, 15cqh); }
+}
+#effect-tip {
+  position: fixed;
+  pointer-events: none;
+  z-index: 10;
+  width: min(325px, 94vw);
+  border: 3px double var(--gold);
+  border-radius: .5em;
+  background: var(--paper);
+  padding: .7em .9em;
+  box-shadow: 0 4px 14px #472d1d33;
+  font: 15px/1.55 system-ui, sans-serif;
+}
+#effect-tip small, #my-effect small {
+  color: var(--jade);
+  font-size: .95em;
+  font-weight: 700;
+}
+#effect-tip small { display: block; }
 .portrait {
   position: relative;
   display: block;
@@ -355,6 +438,7 @@ nav button + button::before {
   padding-inline: .14em;
 }
 .gear b { margin-left: .12em; }
+.gear .disabled, .mounts .disabled { text-decoration: line-through; filter: grayscale(1); opacity: .7; }
 .gear .armor {
   background: #e7f0f2;
   color: #194666;
@@ -471,6 +555,10 @@ nav button + button::before {
   letter-spacing: 0;
   padding-inline: .36em;
 }
+#controls:has(:nth-child(5)) .action {
+  font-size: min(.94em, 3.55cqw);
+  padding-inline: .26em;
+}
 .action {
   pointer-events: auto;
   background: var(--jade);
@@ -503,6 +591,7 @@ nav button + button::before {
 }
 #self strong { display: block; margin: .28em 0; }
 @container (aspect-ratio >= 5/4) and (width >= 800px) {
+  #self .health:has(:nth-child(6)) { font-size: min(1em, 1.22cqw); }
   [data-size="2"] #self {
     left: 10%;
     transform: translate(-50%, -50%);
@@ -608,6 +697,14 @@ nav button + button::before {
   text-shadow: 0 1px #fff7ed;
 }
 .card + .card { margin-left: calc(var(--width) * -.087); }
+@container (aspect-ratio >= 5/4) and (width >= 800px) {
+  /* 六张及以上手牌为旁边的装备和体力留出空间。 */
+  #table:not([data-size="2"]) #self .named { max-width: 8cqw; }
+  #table:not([data-size="2"]) #hand:has(:nth-child(6)) { width: 54%; }
+  #table:not([data-size="2"]) #hand:not(.crowded):has(:nth-child(6)) .card + .card {
+    margin-left: calc(var(--width) * -.19);
+  }
+}
 #hand.crowded { justify-content: start; }
 #hand.crowded .card:not(:last-child) {
   margin-right: calc((100% - var(--width)) / var(--gaps) - var(--width));
@@ -666,6 +763,30 @@ dialog p + p { margin-top: .4em; }
 }
 .modes strong { display: block; font: bold 24px KaiTi, STKaiti, serif; margin-bottom: .25em; }
 .modes button:hover { color: var(--paper); background: var(--jade); }
+#effects { width: min(580px, 94vw); max-height: 92dvh; padding: clamp(14px, 4vw, 26px); }
+#effects h2 { margin: 0; }
+#effects-hint { font-size: .92em; color: #69441e; }
+#effect-list { display: grid; gap: .55em; margin-top: .8em; font-size: clamp(14px, 3.7vw, 16px); }
+#effect-list > * {
+  padding: .62em .85em;
+  border: 1px solid #b98b4794;
+  border-radius: 7px;
+  text-align: left;
+  line-height: 1.5;
+  background: #fffaf0;
+  overflow-wrap: anywhere;
+}
+#effect-list button:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  border-color: var(--jade);
+  box-shadow: inset 0 0 0 1px var(--jade);
+  background: #eef4e9;
+}
+#effect-list button[aria-pressed="true"] b::before { content: "✓ "; }
+#effect-list b { display: block; color: var(--jade); }
+#effect-list small { color: #795427; font-weight: 600; }
+#effect-list .bonus { color: var(--red); white-space: nowrap; }
+#effect-list .effect-row { display: flex; flex-wrap: wrap; align-items: center; gap: .1em .7em; justify-content: space-between; }
+#effect-list .effect-row + p { margin-top: .22em; }
 #log { list-style: none; margin: 0; padding: 0; font-size: 15px; }
 #log li { display: flex; gap: .8em; padding: .5em 0; border-top: 1px solid #99691a40; }
 #log span { white-space: nowrap; color: #865a16; }
@@ -735,6 +856,8 @@ dialog p + p { margin-top: .4em; }
 #message::placeholder { color: #645038; }
 
 @container (aspect-ratio < 5/4) or (width < 800px) {
+  .effect-label { max-width: 22cqw; padding-inline: .23em; }
+  [data-size="8"] .player .effect-label { max-width: 18.5cqw; }
   header { font-size: clamp(15px, 3cqw, 22px); padding: 1.5cqh 3cqw; }
   h1 { width: 22cqw; }
   #round { top: 8.9cqh; }
@@ -742,12 +865,12 @@ dialog p + p { margin-top: .4em; }
   .brand, nav { gap: .6em; }
   #size { padding-left: .5em; }
   nav button + button::before { display: none; }
-  .player, #self { --diameter: min(16cqw, 13cqh); font-size: clamp(17px, 3.5cqw, 26px); }
+  .player, #self { --diameter: min(16cqw, 12cqh); font-size: clamp(17px, min(3.5cqw, 2.65cqh), 26px); }
   .player:nth-child(1) { --x: 86%; --y: 29%; }
   .player:nth-child(2) { --x: 64%; --y: 14%; }
   .player:nth-child(3) { --x: 36%; --y: 14%; }
   .player:nth-child(4) { --x: 14%; --y: 29%; }
-  [data-size="8"] .player { --diameter: min(13cqw, 10cqh); font-size: clamp(15px, 3.3cqw, 24px); }
+  [data-size="8"] .player { --diameter: min(13cqw, 9cqh); font-size: clamp(15px, min(3.3cqw, 2.5cqh), 24px); }
   [data-size="8"] .player:nth-child(1) { --x: 88%; --y: 36%; }
   [data-size="8"] .player:nth-child(2) { --x: 89%; --y: 16%; }
   [data-size="8"] .player:nth-child(3) { --x: 70%; --y: 14%; }
@@ -763,7 +886,7 @@ dialog p + p { margin-top: .4em; }
   .action { padding: .47em .85em; }
   #hand { top: 62%; width: 92%; --width: min(17.5cqw, 12cqh); }
   .card + .card { margin-left: calc(var(--width) * -.18); }
-  #self { left: 5%; top: 92%; --diameter: min(15cqw, 10cqh); }
+  #self { left: 5%; top: 91.5%; --diameter: min(15cqw, 10cqh); }
   #self strong { display: block; font-size: .82em; }
   #self .health { margin-top: .4em; }
   #piles { bottom: 6.5%; right: 5%; font-size: clamp(15px, 3.5cqw, 22px); }
@@ -781,8 +904,12 @@ dialog p + p { margin-top: .4em; }
   #table:not(:has(#chat[open])) #chat-feed li:nth-last-child(n+3) { display: none; }
 }
 @container (width < 540px) {
+  [data-size="8"] #controls:has(:nth-child(5)) { transform: translateY(1.5cqh); }
+  #self .avatar { width: 20cqw; }
+  #self .effect-label { max-width: 20cqw; }
   [data-size="8"] .player:has(.gear) .player-info { font-size: .82em; }
   [data-size="8"] .gear span { padding-inline: 0; }
+  [data-size="8"] .player .health:has(:nth-child(6)) { font-size: min(1em, 3.2cqw); }
   [data-size="8"] .prompt { max-width: 58cqw; font-size: min(4cqw, 15px); }
   header { font-size: 15px; }
   h1 { width: 26cqw; }
@@ -802,12 +929,24 @@ dialog p + p { margin-top: .4em; }
   #piles svg { width: 1.2em; }
   dialog { padding: 18px; }
 }
+@container ((aspect-ratio < 5/4) or (width < 800px)) and (height < 860px) {
+  [data-size="8"] .player:nth-child(2), [data-size="8"] .player:nth-child(6) { --y: 14%; }
+  [data-size="8"] .player .player-info { display: flex; font-size: .82em; }
+  [data-size="8"] .player .named span { max-width: 13cqw; }
+  #self .gear { margin: .15em 0; }
+  #self .health { margin-top: .18em; }
+  #self strong { margin: .15em 0; }
+}
+@container ((aspect-ratio < 5/4) or (width < 800px)) and (height < 720px) {
+  [data-size="8"] .player { --diameter: min(12.5cqw, 7.5cqh); }
+  [data-size="8"] .effect-label { line-height: 1.15; padding-block: .06em; }
+}
 @container (width < 380px) {
   [data-screen="playing"] #size { display: none; }
   nav { gap: 2.5cqw; }
 }
 @media (aspect-ratio < 4/5) {
-  #table { background-image: url(./art/portrait.png); }
+  body { background-image: url(./art/portrait.png); }
 }
 @media (prefers-reduced-motion: reduce) {
   .card, .portrait { transition: none; }

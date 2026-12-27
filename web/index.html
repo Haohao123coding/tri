@@ -43,7 +43,7 @@
     <main id="table" data-screen="home">
       <header>
         <div class="brand"><h1 aria-label="山河局"></h1><span id="size"></span></div>
-        <div id="round"></div>
+        <div id="round"><span id="round-label"></span><button id="effects-open" aria-haspopup="dialog" aria-controls="effects">武将效果</button></div>
         <nav>
           <button id="chat-open" hidden aria-haspopup="dialog" aria-controls="chat" aria-keyshortcuts="T" title="聊天（T）"><svg><use href="#bubble"/></svg>聊天</button>
           <button data-dialog="history"><svg><use href="#scroll"/></svg>战报</button>
@@ -97,6 +97,8 @@
         </form>
       </dialog>
     </main>
+    <footer id="my-effect" aria-label="我的武将效果"></footer>
+    <div id="effect-tip" role="tooltip" hidden></div>
     <dialog id="new" aria-labelledby="new-title">
       <form method="dialog"><button aria-label="关闭">×</button></form>
       <h2 id="new-title">新对局</h2>
@@ -115,6 +117,12 @@
         <button data-size="8"><strong>八人局</strong>主公 1 · 忠臣 2 · 反贼 4 · 内奸 1</button>
       </div>
       <button id="leave" hidden>退出当前房间</button>
+    </dialog>
+    <dialog id="effects" aria-labelledby="effects-title">
+      <form method="dialog"><button aria-label="关闭">×</button></form>
+      <h2 id="effects-title"></h2>
+      <p id="effects-hint"></p>
+      <div id="effect-list"></div>
     </dialog>
     <dialog id="disarm" aria-labelledby="disarm-title">
       <form method="dialog"><button aria-label="关闭">×</button></form>
@@ -141,8 +149,10 @@
         <p>主公 5 点体力并先手，其余玩家 4 点。主公与忠臣消灭所有反贼和内奸即获胜。主公阵亡时，若只剩内奸存活，内奸独胜，否则反贼获胜。阵亡的队友也共享胜利。</p>
       </section>
       <h3>回合</h3>
-      <p>每人起手 4 张牌，联机时所有人同时装备，同机时从先手玩家开始逆时针依次装备。此时只能装备或替换装备，可以连续装备多张，也可直接点「完成装备」。</p>
-      <p>所有人完成后，从先手玩家开始逆时针行动。每回合先判定，再摸 2 张牌。出牌阶段结束或被跳过后，弃掉超出当前体力的手牌。牌堆用尽时重洗弃牌。</p>
+      <p>每人起手 4 张牌，从随机抽取的 5 种武将效果中选择 1 种。可同时装备或替换装备，确认前可以改选。联机时同时操作，同机时从先手开始逆时针依次操作。</p>
+      <p>所有人完成初始化后，同时公开效果，按调整后的体力上限满体力开局。点轮次旁的「武将效果」可查看各玩家的效果和手牌上限。</p>
+      <p>从先手开始逆时针行动。每回合先准备、判定，再摸 2 张牌。出牌阶段结束或被跳过后，弃掉超出手牌上限的牌。通常上限等于当前体力。牌堆用尽时重洗弃牌。</p>
+      <p>可选效果由本人决定，其他效果自动结算。阶段限一次只限自己的该阶段，每轮限一次的次数在先手开始回合时重置。武将效果不能被无懈可击抵消。</p>
       <h3>基本牌</h3>
       <p><b>杀（54 张）</b>通常每回合限用一次。选中后，点击高亮头像，对目标造成 1 点伤害。</p>
       <p><b>闪（18 张）</b>受到攻击时打出，抵消本次伤害。</p>
@@ -154,7 +164,7 @@
       <p id="loadout"></p>
       <h3>武器（每种 1 张）</h3>
       <p class="role-rules">身份局默认攻击范围为 1。武器旁的数字表示当前攻击范围，适用于杀和围营。</p>
-      <p><b>诸葛连弩<span class="role-rules"> · 1</span></b>　装备期间出杀不限次数。若本回合已出过杀，换下后不能再出杀。</p>
+      <p><b>诸葛连弩<span class="role-rules"> · 1</span></b>　装备期间出杀不限次数。换下后恢复原有上限，已出过的杀计入次数。</p>
       <p><b>青釭剑<span class="role-rules"> · 2</span></b>　出杀时无视对方防具，对方仍能出闪。</p>
       <p><b>丈八蛇矛<span class="role-rules"> · 3</span></b>　点「丈八蛇矛」，任选两张手牌当杀，再点目标。可以额外选一张酒。响应决斗或南蛮入侵时也可以用两张手牌当杀。</p>
       <p class="role-rules"><b>麒麟弓 · 5</b>　杀造成伤害后，若目标存活，可以弃置其一匹坐骑。</p>

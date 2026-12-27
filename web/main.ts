@@ -3,6 +3,7 @@ import type { ChatMessage } from '../chat.ts'
 import { createChat } from './chat.ts'
 import { characters, usernameError } from '../names.ts'
 import { isArmor, isWeapon, weaponRange } from '../equipment.ts'
+import { effects, type Effect } from '../effects.ts'
 import seal from './art/seal-playing.svg?raw'
 
 type Mode = 'online' | 'local'
@@ -60,6 +61,8 @@ let timer: number | undefined
 let countdown: number | undefined
 const selected = new Set<number>()
 let usingSpear = false
+let usingEffect = false
+let draftEffect: Effect | null = null
 const table = byId('table')
 const roomId = new URLSearchParams(location.search).get('room')
 const username = byId('username') as HTMLInputElement
@@ -95,11 +98,12 @@ function has(type: Action['type']) {
 }
 
 function actionFor(seat: number) {
+  if (usingEffect) return
   if (usingSpear) return spearAction(seat)
   const cards = [...selected].map(i => game.hand[i])
   return game.actions.find(action => {
     if (action.type === 'attack') {
-      return action.target === seat && cards.includes('杀') && !!action.wine === cards.includes('酒')
+      return action.target === seat && cards.includes(action.via ?? '杀') && !!action.wine === cards.includes('酒')
     }
     return action.type === 'trick' && action.card === cards[0] && action.target === seat
   })
@@ -117,7 +121,7 @@ function spearAction(target?: number) {
 function portrait(seat: number, mounts: Player['mounts'] = [], judgments: Player['judgments'] = []) {
   const index = art[seat]
   const position = `${index % 4 * 100 / 3}% ${Math.floor(index / 4) * 100}%`
-  const badges = mounts.map(card => `<span data-mount="${card}" title="${labels[card]}">${card}</span>`).join('')
+  const badges = mounts.map(card => `<span data-mount="${card}" class="${game.players[seat].disabled === card ? 'disabled' : ''}" title="${labels[card]}">${card}</span>`).join('')
   const marks = [...new Set(judgments.map(item => item.card))].map(card => {
     const names = judgments.filter(item => item.card === card).map(item => game.players[item.source].name)
     const title = `${card} · 来自${names.join('、')}`
@@ -139,8 +143,13 @@ function health(player: Player) {
 }
 
 function cardLabel(card: Card) {
+  if (game.players[game.viewer].effect === 'swap') {
+    if (card === '闪') return '可当作「杀」使用或打出'
+    if (card === '杀') return '可主动攻击，也可当作「闪」打出'
+  }
+  if (card === '酒' && game.boosted) return '与杀一起打出，基础伤害提高至 3 点'
   if (game.players.length === 2) {
-    if (card === '杀') return '对对手使用，造成 1 点伤害'
+    if (card === '杀') return '对对手使用，造成 ' + (game.boosted ? 2 : 1) + ' 点伤害'
     if (card === '围营') return '对手弃 1 张手牌，或让你摸 2 张'
     if (card === '麒麟弓') return '单挑中没有特殊效果'
   } else if (isWeapon(card)) return `范围 ${weaponRange[card]}，${labels[card]}`
@@ -152,8 +161,8 @@ function gear(player: Player) {
   if (!weapon && !armor) return ''
   const short = { 诸葛连弩: '连弩', 青釭剑: '青釭', 丈八蛇矛: '蛇矛', 麒麟弓: '麒麟', 护心镜: '护镜', 白银狮子: '银狮' }
   return `<span class="gear">
-    ${weapon ? `<span title="${weapon} · ${cardLabel(weapon)}">${short[weapon]}${player.range === null ? '' : `<b>${player.range}</b>`}</span>` : ''}
-    ${armor ? `<span class="armor" title="${armor} · ${labels[armor]}">${short[armor]}</span>` : ''}
+    ${weapon ? `<span class="${player.disabled === weapon ? 'disabled' : ''}" title="${weapon} · ${cardLabel(weapon)}">${short[weapon]}${player.range === null ? '' : `<b>${player.range}</b>`}</span>` : ''}
+    ${armor ? `<span class="armor ${player.disabled === armor ? 'disabled' : ''}" title="${armor} · ${labels[armor]}">${short[armor]}</span>` : ''}
   </span>`
 }
 
@@ -162,13 +171,44 @@ function tableName({ name, character }: Player) {
   return `<strong class="named" title="${name}（${character}）"><span>${name}</span><small>（${character}）</small></strong>`
 }
 
+function effectDescription(player: Player, effect = player.effect) {
+  if (!effect) return ''
+  const { timing, text, hp } = effects[effect]
+  const preview = player.effect ? '' : '待确认 · '
+  const bonus = hp ? ` · 体力上限 ${hp > 0 ? '+' : ''}${hp}` : ''
+  const used = player.effectUsed && timing.includes('限一次') ? ' · 已发动' : ''
+  return `<small>${preview}${timing}${bonus}${used}</small>　${text}`
+}
+
+function avatar(player: Player) {
+  const { seat, mounts, judgments, effect } = player
+  const label = effect ? `<span class="effect-label" data-effect-seat="${seat}">${effects[effect].short}</span>` : ''
+  return `<span class="avatar">${portrait(seat, mounts, judgments)}${label}</span>`
+}
+
+const effectTip = byId('effect-tip')
+table.addEventListener('pointerover', event => {
+  const label = event.target as HTMLElement
+  if (label.dataset.effectSeat === undefined || event.pointerType === 'touch') return
+  const player = game.players[Number(label.dataset.effectSeat)]
+  effectTip.innerHTML = effectDescription(player)
+  effectTip.hidden = false
+  const rect = label.getBoundingClientRect()
+  const left = rect.left + (rect.width - effectTip.offsetWidth) / 2
+  effectTip.style.left = `${Math.max(8, Math.min(left, innerWidth - effectTip.offsetWidth - 8))}px`
+  const above = rect.bottom + effectTip.offsetHeight + 12 > innerHeight
+  effectTip.style.top = `${above ? rect.top - effectTip.offsetHeight - 6 : rect.bottom + 6}px`
+})
+table.addEventListener('pointerout', () => { effectTip.hidden = true })
+
 function showPlayers() {
+  effectTip.hidden = true
   const me = game.players[game.viewer]
   const duel = game.players.length === 2
   const rivals = [...game.players.slice(game.viewer + 1), ...game.players.slice(0, game.viewer)]
   byId('self').classList.toggle('out', !me.alive)
-  const showDistance = game.phase === 'play' && (usingSpear || [...selected].some(i => ['杀', '围营'].includes(game.hand[i])))
-  byId('self').innerHTML = `${portrait(me.seat, me.mounts, me.judgments)}
+  const showDistance = game.phase === 'play' && !usingEffect && (usingSpear || [...selected].some(i => ['杀', '闪', '围营'].includes(game.hand[i])))
+  byId('self').innerHTML = `${avatar(me)}
     <div>${me.role ? `<span class="identity">${me.role}</span>` : ''}${tableName(me)}${gear(me)}${health(me)}</div>`
   byId('rivals').innerHTML = rivals.map(player => {
     const { seat, name, alive, handCount, role } = player
@@ -181,7 +221,7 @@ function showPlayers() {
     const details = [player.weapon, player.armor, ...player.mounts, ...player.judgments.map(j => j.card), player.distance !== null && `距离 ${player.distance}`].filter(Boolean).join('，')
     return `<button class="player ${state}" data-seat="${seat}" ${target ? '' : 'disabled'}
         aria-label="${target ? '选择目标' : ''}${description}${details ? '，' + details : ''}">
-        ${portrait(seat, player.mounts, player.judgments)}
+        ${avatar(player)}
         ${duel ? '' : `<span class="badge ${role ? 'known' : ''}">${role ?? '?'}</span>`}
         ${showDistance && player.distance !== null ? `<span class="distance">距${player.distance}</span>` : ''}
         <span class="player-info">${tableName(player)}<span class="count">${icon('cards')}${handCount}</span></span>
@@ -196,7 +236,13 @@ function rescueAction(card: Card) {
   return game.actions.find(a => a.type === 'rescue' && !!a.wine === (card === '酒'))
 }
 
+function responseCard(action: Action) {
+  if (action.type === 'dodge') return action.via ?? '闪'
+  if (action.type === 'respond') return action.via ?? action.card
+}
+
 function playable(card: Card) {
+  if (usingEffect) return game.actions.some(a => a.type === 'activate' && a.cards.includes(card))
   if (usingSpear) {
     if (selected.size < 2) return true
     return game.phase === 'play' && selected.size === 2 &&
@@ -205,9 +251,8 @@ function playable(card: Card) {
   if (has('discard')) return true
   if (game.phase === 'rescue') return !!rescueAction(card)
   if (card === '无懈可击') return has('counter')
-  if (game.phase === 'trick') return game.actions.some(a => a.type === 'respond' && a.card === card)
-  if (card === '杀') return has('attack')
-  if (card === '闪') return has('dodge')
+  if (game.phase === 'trick' || game.phase === 'dodge') return game.actions.some(a => responseCard(a) === card)
+  if (card === '杀' || card === '闪') return game.actions.some(a => a.type === 'attack' && (a.via ?? '杀') === card)
   if (card === '桃') return has('heal')
   if (card === '酒') return game.actions.some(a => a.type === 'attack' && a.wine)
   return game.actions.some(a => (a.type === 'trick' || a.type === 'equip') && a.card === card)
@@ -246,8 +291,75 @@ function button(label: string, click: () => void, secondary = false) {
   return button
 }
 
+function showEffects(choosing = false) {
+  const me = game.players[game.viewer]
+  const picker = dialog('effects')
+  picker.dataset.choosing = String(choosing)
+  byId('effects-title').textContent = choosing ? '选择武将效果' : '武将效果'
+  byId('effects-hint').textContent = choosing
+    ? `五选一，确认前可改选。手牌　${game.hand.join('、') || '无'}`
+    : game.round ? '每轮从先手玩家的回合开始，限次效果随新一轮重置。' : '所有人完成初始化后，一起公开选择。'
+  const list = byId('effect-list')
+  list.replaceChildren()
+  if (choosing) {
+    for (const action of game.actions) {
+      if (action.type !== 'confirmSetup') continue
+      const { hp, timing, text } = effects[action.effect]
+      const item = document.createElement('button')
+      item.setAttribute('aria-pressed', String(draftEffect === action.effect))
+      const delta = hp ? `（${hp > 0 ? '+' : ''}${hp}）` : ''
+      item.innerHTML = `<span class="effect-row"><b>${timing}</b><small class="bonus">体力上限 ${me.maxHp + hp}${delta}</small></span><span>${text}</span>`
+      item.onclick = () => {
+        draftEffect = action.effect
+        picker.close()
+        showDecision()
+      }
+      list.append(item)
+    }
+  } else {
+    for (const player of game.players) {
+      const { name, seat, effect, disabled, alive, left, handLimit } = player
+      const status = !alive ? (left ? '已退出' : '阵亡') : !game.round
+        ? (player.ready ? '已确认' : '选择中') : `手牌上限 ${handLimit}${disabled ? ` · ${disabled}无效` : ''}`
+      const item = document.createElement('div')
+      item.innerHTML = `<div class="effect-row"><b>${seat + 1} 号 · ${name}${player === me ? '（你）' : ''}</b><small>${status}</small></div>`
+      if (effect) item.innerHTML += `<p>${effectDescription(player)}</p>`
+      list.append(item)
+    }
+  }
+  if (!picker.open) picker.showModal()
+}
+
+byId('effects-open').onclick = () => showEffects()
+
+function counter() {
+  const options = game.actions.filter(a => a.type === 'counter')
+  if (!options.length) return
+  if (!options[0].cost) return send(options[0])
+  pickAction('无懈可击', '选择额外支付的 1 张基本牌。', options.map(a => [a.cost!, a]))
+}
+
 function counterButton() {
-  button('打出无懈可击', () => send({ type: 'counter' })).disabled = !has('counter')
+  const costly = game.players[game.viewer].effect === 'costlyCounter'
+  button(costly ? '无懈＋基本牌' : '打出无懈可击', counter).disabled = !has('counter')
+}
+
+function responseButton(card: '杀' | '闪') {
+  const options = game.actions.filter(a => a.type === 'dodge' || a.type === 'respond')
+  if (game.players[game.viewer].effect === 'swap') {
+    const via = card === '杀' ? '闪' : '杀'
+    const normal = options.find(a => !a.via)
+    const swap = options.find(a => a.via === via)
+    button(`打出${card}`, () => send(normal!)).disabled = !normal
+    button(`${via}当${card}`, () => send(swap!)).disabled = !swap
+    return
+  }
+  const single = options.length === 1 ? options[0] : null
+  const label = single?.via ? `${single.via}当${card}` : `打出${card}`
+  button(label, () => {
+    if (single) return send(single)
+    pickAction(`打出${card}`, '选择要打出的手牌。', options.map(a => [a.via ? `${a.via}当${card}` : card, a]))
+  }).disabled = !options.length
 }
 
 function spearButton() {
@@ -290,17 +402,43 @@ function showCounter() {
 }
 
 function discardCount() {
-  if (game.trick === '围营') return 1
-  if (game.trick === '整军' || game.trick === '卸甲') return 2
-  return game.hand.length - game.players[game.viewer].hp
+  return game.actions.find(a => a.type === 'discard')?.cards.length ?? 0
+}
+
+function selectedAction(type: 'discard' | 'activate') {
+  const cards = [...selected].map(i => game.hand[i]).sort()
+  return game.actions.find(action => action.type === type &&
+    action.cards.length === cards.length && action.cards.toSorted().every((card, i) => card === cards[i]))
+}
+
+function chooseEffectGear() {
+  const disable = game.players[game.viewer].effect === 'disable'
+  const options = game.actions.filter(a => a.type === 'activateGear')
+  pickAction(disable ? '令装备无效' : '弃装备增强杀', disable
+    ? '该装备暂时无效，下次准备阶段收回手牌。' : '弃掉一件装备，本阶段主动使用的杀伤害加 1。',
+    options.map(a => [a.card, a]))
+}
+
+function showActivation() {
+  const effect = game.players[game.viewer].effect
+  const hint = effect === 'exchange' ? '弃 1 至 2 张手牌，摸等量牌'
+    : effect === 'boost' ? '弃 1 张牌，本阶段杀伤害加 1' : '弃 1 张锦囊牌，摸 1 张牌'
+  decision('武将效果', hint)
+  const match = selectedAction('activate')
+  button('取消', clearSelection, true)
+  if (has('activateGear')) button('改弃装备', chooseEffectGear, true)
+  button('确认发动', () => send(match!)).disabled = !match
 }
 
 function showDiscard() {
   const count = discardCount()
-  const cards = [...selected].map(i => game.hand[i]).sort()
-  const match = game.actions.find(action => action.type === 'discard' &&
-    action.cards.length === cards.length && action.cards.toSorted().every((card, i) => card === cards[i]))
-  if (game.trick === '围营') {
+  const match = selectedAction('discard')
+  if (game.phase === 'prepare' || game.phase === 'pierce') {
+    const recover = game.phase === 'prepare'
+    decision(recover ? '准备阶段' : '无视防具', recover ? `弃 2 张手牌回复 1 点体力，已选 ${selected.size} 张`
+      : `弃 1 张手牌，本次无视「${game.players[game.target!].armor}」`)
+    button('放弃发动', () => send({ type: 'pass' }), true)
+  } else if (game.trick === '围营') {
     const user = game.players[game.turn].name
     decision('围营', `弃置 1 张手牌，或让${user}摸 2 张牌`)
     button('让对方摸牌', () => send({ type: 'pass' }), true)
@@ -320,20 +458,21 @@ function showTrickResponse() {
   const required = card === '万箭齐发' ? '闪' : '杀'
   const opponent = game.viewer === game.turn ? game.targets[0] : game.turn
   const name = game.players[opponent].name
-  const response = game.actions.find(action => action.type === 'respond')
   const allowCounter = card !== '决斗' && !game.counterDepth && game.hand.length > 0
   const duel = card === '决斗'
   const hint = allowCounter ? `应对${name}，可出${required}或无懈可击` : `应对${name}，请打出一张「${required}」`
   decision(card, duel ? `应对${name}，请出杀或认输` : hint)
-  const mirror = game.players[game.viewer].armor === '护心镜'
+  const me = game.players[game.viewer]
+  const mirror = me.armor === '护心镜' && me.disabled !== me.armor
   button(duel ? '认输' : mirror ? `不出${required}` : '承受伤害', () => send({ type: 'pass' }), true)
-  button(`打出${required}`, () => send(response!)).disabled = !response
+  responseButton(required)
   spearButton()
   if (allowCounter) counterButton()
 }
 
 function showDecision() {
   const me = game.players[game.viewer]
+  byId('my-effect').innerHTML = effectDescription(me, me.effect ?? draftEffect)
   if (me.left) {
     decision('已退出本局', '此席位已停止参与对局')
     button('返回首页', () => location.assign('/'))
@@ -351,10 +490,16 @@ function showDecision() {
     return
   }
   if (game.phase === 'counter') return showCounter()
-  if (game.phase === 'judge') {
+  if (game.phase === 'judge' || game.phase === 'reroll') {
     const { card, source } = current.judgments[0]
     if (current !== me) return decision(card, `等待${current.name}掷骰判定`)
-    const effect = card === '闪电' ? '♣ 梅花受 3 点伤害' : '非 ♥ 红桃跳过出牌'
+    const effect = card === '闪电' ? '♣ 梅花受伤' : '非 ♥ 红桃跳过出牌'
+    if (game.phase === 'reroll') {
+      decision(card, `掷出${game.lastRoll!.suit} · ${effect}`)
+      button('保留结果', () => send({ type: 'pass' }), true)
+      button('重掷一次', () => send({ type: 'roll' }))
+      return
+    }
     decision(card, `来自${game.players[source].name} · ${effect}`)
     button('掷骰判定', () => send({ type: 'roll' }))
     return
@@ -362,11 +507,14 @@ function showDecision() {
   if (game.phase === 'setup' && !selected.size) {
     const first = game.players.length === 2 ? (game.viewer === game.firstSeat ? '你先手 · ' : '对方先手 · ') : ''
     if (game.actor !== game.viewer) {
-      const waiting = first ? '等待对方完成装备' : `等待其余 ${game.setupPending.length} 人完成装备`
-      return decision('开局装备', first + waiting)
+      const waiting = first ? '等待对方确认' : `等待其余 ${game.setupPending.length} 人确认`
+      return decision('已完成初始化', first + waiting)
     }
-    decision('开局装备', first + (has('equip') ? '可连续装备多张' : '无装备，可直接完成'))
-    button('完成装备', () => send({ type: 'end' }))
+    const choice = game.actions.find(a => a.type === 'confirmSetup' && a.effect === draftEffect)
+    const hint = draftEffect ? `已选 · ${effects[draftEffect].timing}` : '从五种效果中选一种'
+    decision('初始化', first + hint + (has('equip') ? '，可装备' : ''))
+    button(choice ? '改选效果' : '选择效果', () => showEffects(true), !!choice)
+    button('完成初始化', () => send(choice!)).disabled = !choice
     return
   }
   if (game.actor !== game.viewer) {
@@ -386,6 +534,8 @@ function showDecision() {
   }
 
   if (usingSpear) return showSpear()
+  if (usingEffect) return showActivation()
+  if (game.phase === 'prepare' || game.phase === 'pierce') return showDiscard()
   if (game.phase === 'armor') {
     decision('护心镜', `弃置防具，抵消本次 ${game.attackDamage} 点伤害？`)
     button('承受伤害', () => send({ type: 'pass' }), true)
@@ -403,14 +553,12 @@ function showDecision() {
   if (game.phase === 'discard' || (game.phase === 'trick' && (game.trick === '围营' || game.trick === '卸甲'))) return showDiscard()
   if (game.phase === 'trick') return showTrickResponse()
   if (game.phase === 'dodge') {
-    const piercing = game.attackWeapon === '青釭剑' && me.armor
-    const amount = !piercing && me.armor === '白银狮子' ? 1 : game.attackDamage
-    const hint = piercing ? `青釭剑无视防具，伤害 ${amount} 点`
-      : amount !== game.attackDamage ? '白银狮子将伤害减至 1 点'
-      : `${current.name}对你出杀，伤害 ${amount} 点`
+    const piercing = game.ignoreArmor && me.armor
+    const hint = piercing ? `${game.attackWeapon === '青釭剑' ? '青釭剑' : '本次'}无视防具，伤害 ${game.attackDamage} 点`
+      : `${current.name}对你出杀，伤害 ${game.attackDamage} 点`
     decision('遭到攻击', hint)
-    button(!piercing && me.armor === '护心镜' ? '不出闪' : '承受伤害', () => send({ type: 'pass' }), true)
-    button('打出闪', () => send({ type: 'dodge' })).disabled = !has('dodge')
+    button(!piercing && me.armor === '护心镜' && me.disabled !== me.armor ? '不出闪' : '承受伤害', () => send({ type: 'pass' }), true)
+    responseButton('闪')
     return
   }
   if (game.phase === 'rescue') {
@@ -424,8 +572,9 @@ function showDecision() {
     return
   }
   const card = game.hand[[...selected][0]]
-  if (card === '杀' || card === '酒') {
-    if (selected.size === 2) decision('酒与杀', '点击高亮头像，造成 2 点伤害')
+  if (card === '杀' || card === '闪' || card === '酒') {
+    if (selected.size === 2) decision('酒与杀', `点击高亮头像，基础伤害 ${game.boosted ? 3 : 2} 点`)
+    else if (card === '闪') decision('闪当杀', '点击目标出杀，可加选酒')
     else if (card === '酒') decision('酒', '再选择一张「杀」一起打出')
     else decision('选择目标', playable('酒') ? '点击头像出杀，或加选酒增强伤害' : '点击高亮头像使用「杀」')
     button('取消选择', clearSelection, true)
@@ -450,7 +599,15 @@ function showDecision() {
   } else {
     const last = game.log.at(-1)!
     const prompt = game.actions.some(a => a.type !== 'end' && a.type !== 'unequip') ? '请选择手牌' : '暂无可用手牌'
-    decision('你的回合', game.attacked || last.private ? last.text : prompt)
+    const hint = game.boosted ? '本阶段主动出杀伤害加 1'
+      : me.effect === 'doubleAttack' && game.attackLimit !== null ? `本回合还可出 ${Math.max(0, game.attackLimit - game.attacks)} 张杀`
+      : game.attacks || last.private ? last.text : prompt
+    decision('你的回合', hint)
+    if (has('activate') || has('activateGear')) button('发动效果', () => {
+      if (!has('activate')) return chooseEffectGear()
+      usingEffect = true
+      refreshCards()
+    })
     button('结束出牌', () => send({ type: 'end' }))
     if (has('unequip')) button('弃置装备', () => chooseEquipment(game.viewer), true)
     spearButton()
@@ -459,6 +616,7 @@ function showDecision() {
 
 function clearSelection() {
   usingSpear = false
+  usingEffect = false
   selected.clear()
   refreshCards()
 }
@@ -473,10 +631,10 @@ function choose(index: number) {
   if (busy || table.dataset.screen !== 'playing' || game.actor !== game.viewer) return
   const card = game.hand[index]
   if (!selected.has(index) && !playable(card)) {
-    if (game.phase === 'play' && !selected.size) {
-      const attackReason = game.attacked && game.players[game.viewer].weapon !== '诸葛连弩' ? '本回合已使用过「杀」' : '攻击范围内没有目标'
+    if (game.phase === 'play' && !selected.size && !usingEffect) {
+      const attackReason = game.attackLimit !== null && game.attacks >= game.attackLimit ? '本回合用杀次数已用完' : '攻击范围内没有目标'
       const reasons: Partial<Record<Card, string>> = {
-        闪: '需要响应时才可使用「闪」', 桃: '体力已满', 杀: attackReason,
+        闪: game.players[game.viewer].effect === 'swap' ? attackReason : '需要响应时才可使用「闪」', 桃: '体力已满', 杀: attackReason,
         酒: has('spear') ? '先发动丈八蛇矛，再加选酒' : game.hand.includes('杀') ? attackReason : '出牌时需与「杀」一起使用',
         围营: '攻击范围内没有目标',
         顺手牵羊: '其他玩家都没有手牌',
@@ -487,22 +645,25 @@ function choose(index: number) {
     }
     return
   }
-  if (!usingSpear) {
-    if (game.phase === 'dodge') return send({ type: 'dodge' })
+  if (!usingSpear && !usingEffect) {
     if (game.phase === 'rescue') return send(rescueAction(card)!)
-    if (card === '无懈可击' && !has('discard')) return send({ type: 'counter' })
-    if (game.phase === 'trick' && has('respond')) {
-      return send(game.actions.find(a => a.type === 'respond')!)
-    }
+    if (card === '无懈可击' && !has('discard')) return counter()
+    const response = game.actions.find(a => responseCard(a) === card)
+    if (response) return send(response)
   }
   if (usingSpear) {
     if (!selected.delete(index)) selected.add(index)
+  } else if (usingEffect) {
+    if (!selected.delete(index)) {
+      if (game.players[game.viewer].effect !== 'exchange') selected.clear()
+      if (selected.size < 2) selected.add(index)
+    }
   } else if (!selected.delete(index)) {
     if (game.phase === 'play' || game.phase === 'setup') {
       // 酒和杀可以任意顺序选中，同名牌只能选一张。
-      const partner = card === '酒' ? '杀' : card === '杀' ? '酒' : null
-      for (const i of selected) if (game.hand[i] !== partner) selected.delete(i)
-    } else if (game.trick === '围营') selected.clear()
+      const partners = card === '酒' ? ['杀', '闪'] : card === '杀' || card === '闪' ? ['酒'] : []
+      for (const i of selected) if (!partners.includes(game.hand[i])) selected.delete(i)
+    } else if (discardCount() === 1) selected.clear()
     else if (selected.size >= discardCount()) return
     selected.add(index)
   }
@@ -532,7 +693,7 @@ function render(keepSelection = false) {
   if (game.players[game.viewer].left || (game.mode === 'local' && game.winner)) chat.hide()
   else chat.update(game, game.messages)
   showSize(game.players.length)
-  byId('round').textContent = roundLabel(game.round)
+  byId('round-label').textContent = roundLabel(game.round)
   byId('deck').textContent = String(game.deckCount)
   byId('discard').textContent = String(game.discardCount)
   const role = game.players[game.viewer].role
@@ -546,6 +707,7 @@ function render(keepSelection = false) {
   if (keepSelection) refreshCards()
   else clearSelection()
   if (dialog('history').open) showLog()
+  if (dialog('effects').open && !(keepSelection && dialog('effects').dataset.choosing === 'true')) showEffects()
 }
 
 function showLobby(room: Lobby) {
@@ -568,10 +730,15 @@ function showLobby(room: Lobby) {
 
 function conceal() {
   chat.hide()
+  effectTip.hidden = true
+  effectTip.replaceChildren()
+  dialog('effects').close()
+  dialog('disarm').close()
+  for (const id of ['effects-hint', 'effect-list', 'disarm-options']) byId(id).replaceChildren()
   dialog('history').close()
   byId('log').replaceChildren()
   selected.clear()
-  for (const id of ['self', 'rivals', 'hand', 'goal', 'loadout']) byId(id).replaceChildren()
+  for (const id of ['self', 'rivals', 'hand', 'goal', 'loadout', 'my-effect']) byId(id).replaceChildren()
   table.dataset.screen = 'message'
 }
 
@@ -616,6 +783,7 @@ function showState(state: Lobby | Table) {
     }
   }
   const switching = game?.viewer !== state.viewer || table.dataset.screen !== 'playing'
+  if (game?.viewer !== state.viewer || state.phase !== 'setup') draftEffect = null
   if (game?.viewer !== state.viewer) favicon.href = seatIcons[state.viewer]
   const keepSelection = !switching && state.setupPending.includes(state.viewer) &&
     game.phase === 'setup' && game.hand.length === state.hand.length
@@ -626,7 +794,7 @@ function showState(state: Lobby | Table) {
   if (switching && game.mode === 'local' && !game.winner) {
     conceal()
     const player = game.players[game.viewer]
-    const prompt = game.phase === 'setup' ? '装备' : game.phase === 'judge' ? '判定' : game.phase === 'play' ? '出牌' : '响应'
+    const prompt = game.phase === 'setup' ? '初始化' : game.phase === 'judge' ? '判定' : game.phase === 'play' ? '出牌' : '响应'
     decision(`轮到${player.name}`, `请交给 ${player.seat + 1} 号位${prompt}`)
     button('查看手牌', () => render())
   } else {
@@ -760,21 +928,15 @@ byId('hand').onclick = event => {
   const card = (event.target as Element).closest<HTMLElement>('[data-index]')
   if (card) choose(Number(card.dataset.index))
 }
-function chooseEquipment(seat: number) {
+function pickAction(title: string, hint: string, choices: [string, Action][]) {
   const picker = dialog('disarm')
-  const own = seat === game.viewer
-  const player = game.players[seat]
-  byId('disarm-title').textContent = own ? '弃置装备' : `卸甲 · ${player.name}`
-  byId('disarm-hint').textContent = own ? '选中的装备将直接进入弃牌堆。' : '选择要卸下的装备。对方可以弃置 2 张手牌保留它。'
+  byId('disarm-title').textContent = title
+  byId('disarm-hint').textContent = hint
   const options = byId('disarm-options')
   options.replaceChildren()
-  for (const choice of game.actions) {
-    const card = own ? (choice.type === 'unequip' && choice.card)
-      : (choice.type === 'trick' && choice.target === seat && choice.equipment)
-    if (!card) continue
+  for (const [label, choice] of choices) {
     const item = document.createElement('button')
-    item.textContent = own ? `弃置${card}` : card
-    if (own && card === '白银狮子' && player.hp < player.maxHp) item.textContent += '（回复 1 点体力）'
+    item.textContent = label
     item.onclick = () => {
       picker.close()
       send(choice)
@@ -782,6 +944,22 @@ function chooseEquipment(seat: number) {
     options.append(item)
   }
   picker.showModal()
+}
+
+function chooseEquipment(seat: number) {
+  const own = seat === game.viewer
+  const player = game.players[seat]
+  const options: [string, Action][] = []
+  for (const choice of game.actions) {
+    const card = own ? (choice.type === 'unequip' && choice.card)
+      : (choice.type === 'trick' && choice.target === seat && choice.equipment)
+    if (!card) continue
+    let label = own ? `弃置${card}` : card
+    if (own && card === '白银狮子' && player.hp < player.maxHp) label += '（回复 1 点体力）'
+    options.push([label, choice])
+  }
+  pickAction(own ? '弃置装备' : `卸甲 · ${player.name}`,
+    own ? '选中的装备将直接进入弃牌堆。' : '选择要卸下的装备。对方可以弃置 2 张手牌保留它。', options)
 }
 
 byId('rivals').onclick = event => {
@@ -822,7 +1000,7 @@ byId('copy').onclick = async () => {
   }
 }
 document.addEventListener('keydown', event => {
-  if (!event.defaultPrevented && event.key === 'Escape' && (selected.size || usingSpear) && !document.querySelector('dialog[open]')) clearSelection()
+  if (!event.defaultPrevented && event.key === 'Escape' && (selected.size || usingSpear || usingEffect) && !document.querySelector('dialog[open]')) clearSelection()
 })
 
 function showJoin(hint = '加入好友的牌局') {

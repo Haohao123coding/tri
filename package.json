@@ -7,6 +7,7 @@
   },
   "scripts": {
     "dev": "node --watch server.ts --dev",
+    "test": "node --test game.test.ts",
     "build": "tsc --noEmit && vite build web",
     "start": "node server.ts",
     "lan": "npm run build && node server.ts --lan"

@@ -11,3 +11,7 @@ export function isWeapon(card: string): card is Weapon {
 export function isArmor(card: string): card is Armor {
   return card === '护心镜' || card === '白银狮子'
 }
+
+export function isEquipment(card: string): card is Equipment {
+  return isWeapon(card) || isArmor(card) || card === '赤兔' || card === '的卢'
+}

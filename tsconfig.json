@@ -8,5 +8,5 @@
     "skipLibCheck": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["server.ts", "web/**/*.ts"]
+  "include": ["server.ts", "game.test.ts", "web/**/*.ts"]
 }
